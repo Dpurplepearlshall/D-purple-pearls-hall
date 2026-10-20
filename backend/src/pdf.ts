@@ -49,7 +49,33 @@ export type PdfTableSection = {
   rows: Array<Record<string, unknown>>;
 };
 
-export function createTablePdf(title: string, sections: PdfTableSection[]) {
+function jpegDimensions(jpeg: Buffer) {
+  let offset = 2;
+  while (offset < jpeg.length) {
+    if (jpeg[offset] !== 0xff) {
+      offset += 1;
+      continue;
+    }
+    const marker = jpeg[offset + 1];
+    const segmentLength = jpeg.readUInt16BE(offset + 2);
+    if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
+      const height = jpeg.readUInt16BE(offset + 5);
+      const width = jpeg.readUInt16BE(offset + 7);
+      const components = jpeg[offset + 9];
+      if (!width || !height || ![1, 3, 4].includes(components)) {
+        throw new Error('Unsupported school logo JPEG format.');
+      }
+      return { width, height, colorSpace: components === 1 ? 'DeviceGray' : components === 4 ? 'DeviceCMYK' : 'DeviceRGB' };
+    }
+    if (marker === 0xd9 || marker === 0xda) break;
+    offset += 2 + segmentLength;
+  }
+  throw new Error('Unable to read school logo JPEG dimensions.');
+}
+
+export function createTablePdf(title: string, sections: PdfTableSection[], logo: Buffer, watermark: Buffer) {
+  const logoDimensions = jpegDimensions(logo);
+  const watermarkDimensions = jpegDimensions(watermark);
   const pageWidth = 842;
   const margin = 36;
   const tableWidth = pageWidth - margin * 2;
@@ -65,8 +91,10 @@ export function createTablePdf(title: string, sections: PdfTableSection[]) {
   const startPage = (sectionTitle: string, headers: readonly string[]) => {
     commands = [];
     pageContents.push(commands);
-    commands.push(text(title, margin, 555, 'F2', 16));
-    commands.push(text(sectionTitle, margin, 535, 'F2', 10));
+    commands.push(`q 220 0 0 220 ${(pageWidth - 220) / 2} 165 cm /Watermark Do Q`);
+    commands.push(`q 48 0 0 48 ${margin} 532 cm /Logo Do Q`);
+    commands.push(text(title, margin + 58, 558, 'F2', 16));
+    commands.push(text(sectionTitle, margin + 58, 540, 'F2', 10));
     const columnWidth = tableWidth / headers.length;
     commands.push('0.91 0.87 0.96 rg');
     commands.push(`${margin} 492 ${tableWidth} ${headerHeight} re f`);
@@ -132,15 +160,25 @@ export function createTablePdf(title: string, sections: PdfTableSection[]) {
   if (!pageContents.length) startPage(title, ['Information']);
 
   const objects = new Map<number, Buffer>();
-  const pageIds = pageContents.map((_, index) => 6 + index * 2);
+  const pageIds = pageContents.map((_, index) => 8 + index * 2);
   objects.set(1, Buffer.from('<< /Type /Catalog /Pages 2 0 R >>', 'ascii'));
   objects.set(2, Buffer.from(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageContents.length} >>`, 'ascii'));
   objects.set(3, Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', 'ascii'));
   objects.set(4, Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>', 'ascii'));
+  objects.set(5, Buffer.concat([
+    Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${logoDimensions.width} /Height ${logoDimensions.height} /ColorSpace /${logoDimensions.colorSpace} /BitsPerComponent 8 /Filter /DCTDecode /Length ${logo.length} >>\nstream\n`, 'ascii'),
+    logo,
+    Buffer.from('\nendstream', 'ascii')
+  ]));
+  objects.set(6, Buffer.concat([
+    Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${watermarkDimensions.width} /Height ${watermarkDimensions.height} /ColorSpace /${watermarkDimensions.colorSpace} /BitsPerComponent 8 /Filter /DCTDecode /Length ${watermark.length} >>\nstream\n`, 'ascii'),
+    watermark,
+    Buffer.from('\nendstream', 'ascii')
+  ]));
 
   pageContents.forEach((page, index) => {
-    const contentId = 5 + index * 2;
-    const pageId = pageIds[index];
+    const contentId = 7 + index * 2;
+    const pageId = 8 + index * 2;
     const content = Buffer.from(page.join('\n'), 'ascii');
     objects.set(contentId, Buffer.concat([
       Buffer.from(`<< /Length ${content.length} >>\nstream\n`, 'ascii'),
@@ -148,12 +186,12 @@ export function createTablePdf(title: string, sections: PdfTableSection[]) {
       Buffer.from('\nendstream', 'ascii')
     ]));
     objects.set(pageId, Buffer.from(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} 595] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} 595] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /Logo 5 0 R /Watermark 6 0 R >> >> /Contents ${contentId} 0 R >>`,
       'ascii'
     ));
   });
 
-  const objectCount = 4 + pageContents.length * 2;
+  const objectCount = 6 + pageContents.length * 2;
   const header = Buffer.from('%PDF-1.4\n', 'ascii');
   const chunks: Buffer[] = [header];
   let byteOffset = header.length;

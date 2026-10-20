@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { readFile } from 'node:fs/promises';
 import { config } from './config.js';
 import { pool, query } from './db.js';
 import { authenticate, comparePassword, hashPassword, issueToken, requireRole } from './auth.js';
@@ -8,6 +9,8 @@ import { changePasswordSchema, loginSchema, newsSchema, registrationSchema, resu
 import { createTablePdf } from './pdf.js';
 
 const app = express();
+const schoolLogo = await readFile(new URL('../assets/school-logo.jpg', import.meta.url));
+const schoolLogoWatermark = await readFile(new URL('../assets/school-logo-watermark.jpg', import.meta.url));
 app.use(cors({ origin: config.frontendUrl, credentials: false }));
 app.use(express.json({ limit: '1mb' }));
 
@@ -402,7 +405,7 @@ app.get('/api/owner/exports/:dataset', authenticate, requireRole('owner'), async
     res.set('Cache-Control', 'no-store');
     res.attachment(dataset.filename).type('application/pdf').send(createTablePdf(dataset.title, [
       { title: dataset.title, headers: dataset.headers, rows: rows.rows }
-    ]));
+    ], schoolLogo, schoolLogoWatermark));
   } catch (error) { next(error); }
 });
 
@@ -428,24 +431,24 @@ app.get('/api/owner/backup', authenticate, requireRole('owner'), async (_req, re
       { title: 'School calendar', headers: ['vacation_date', 'results_release_date', 'resumption_date', 'promotion_year'], rows: calendar.rows },
       { title: 'Activity log', headers: ['event', 'metadata', 'event_time', 'username', 'display_name', 'role'], rows: activity.rows }
     ];
-    res.set('Cache-Control', 'no-store').attachment('school-portal-backup.pdf').type('application/pdf').send(createTablePdf('School Portal Data Backup', sections));
+    res.set('Cache-Control', 'no-store').attachment('school-portal-backup.pdf').type('application/pdf').send(createTablePdf('School Portal Data Backup', sections, schoolLogo, schoolLogoWatermark));
   } catch (error) { next(error); }
 });
 
 const rankingQuery = `
   WITH averages AS (
-    SELECT r.term, s.id AS student_id, s.admission_number, s.name,
+    SELECT r.term, r.class_name, s.id AS student_id, s.admission_number, s.name,
            AVG(r.score)::numeric(7,2) AS average
     FROM results r
     JOIN allowed_students s ON s.id = r.student_id
     WHERE r.term IS NOT NULL
-    GROUP BY r.term, s.id, s.admission_number, s.name
+    GROUP BY r.term, r.class_name, s.id, s.admission_number, s.name
   )
-  SELECT term, student_id, admission_number, name, average,
-         RANK() OVER (PARTITION BY term ORDER BY average DESC)::int AS rank,
-         COUNT(*) OVER (PARTITION BY term)::int AS total_students
+  SELECT term, class_name, student_id, admission_number, name, average,
+         RANK() OVER (PARTITION BY term, class_name ORDER BY average DESC)::int AS rank,
+         COUNT(*) OVER (PARTITION BY term, class_name)::int AS total_students
   FROM averages
-  ORDER BY term, rank, admission_number
+  ORDER BY term, class_name, rank, admission_number
 `;
 
 app.post('/api/results', authenticate, requireRole('teacher', 'owner'), async (req, res, next) => {
@@ -489,12 +492,12 @@ app.get('/api/results/me', authenticate, requireRole('student'), async (req, res
        LIMIT 200`,
       [req.user!.id]
     );
-    const rankings = await query<{ term: string; student_id: string; average: number; rank: number; total_students: number }>(
+    const rankings = await query<{ term: string; class_name: string; student_id: string; average: number; rank: number; total_students: number }>(
       rankingQuery
     );
     const summaries = rankings.rows
       .filter((ranking) => ranking.student_id === account.rows[0].student_id)
-      .map(({ term, average, rank, total_students }) => ({ term, average, rank, totalStudents: total_students }));
+      .map(({ term, class_name, average, rank, total_students }) => ({ term, className: class_name, average, rank, totalStudents: total_students }));
     res.json({ results: result.rows, summaries });
   } catch (error) { next(error); }
 });
@@ -518,12 +521,12 @@ app.get('/api/owner/students/:id/results', authenticate, requireRole('owner'), a
       [req.params.id]
     );
     const rankings = await query<{
-      term: string; student_id: string; admission_number: string; name: string;
+      term: string; class_name: string; student_id: string; admission_number: string; name: string;
       average: number; rank: number; total_students: number;
     }>(rankingQuery);
     const summaries = rankings.rows
       .filter((ranking) => ranking.student_id === req.params.id)
-      .map(({ term, average, rank, total_students }) => ({ term, average, rank, totalStudents: total_students }));
+      .map(({ term, class_name, average, rank, total_students }) => ({ term, className: class_name, average, rank, totalStudents: total_students }));
     res.json({ student: student.rows[0], results: results.rows, summaries, rankings: rankings.rows });
   } catch (error) { next(error); }
 });

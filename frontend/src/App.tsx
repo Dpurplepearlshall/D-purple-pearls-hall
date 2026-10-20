@@ -2,8 +2,30 @@ import { useEffect, useState } from 'react';
 import { api, type Activity, type NewsPost, type PublicHome, type Result, type SchoolCalendar, type Student, type StudentResultDetails, type Teacher, type TermSummary, type User } from './api';
 
 type Notice = { type: 'error' | 'success'; text: string } | null;
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+};
 const date = (value: string) => new Date(value).toLocaleString();
 const schoolClasses = ['Nursery 1', 'Nursery 2', 'Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6', 'JSS 1', 'JSS 2', 'JSS 3', 'SS 1', 'SS 2', 'SS 3', 'Graduated'];
+
+function InstallAppButton() {
+  const [prompt, setPrompt] = useState<InstallPromptEvent | null>(null);
+  useEffect(() => {
+    const handlePrompt = (event: Event) => {
+      event.preventDefault();
+      setPrompt(event as InstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handlePrompt);
+    return () => window.removeEventListener('beforeinstallprompt', handlePrompt);
+  }, []);
+  if (!prompt) return null;
+  return <button className="secondary install-button" onClick={async () => {
+    await prompt.prompt();
+    await prompt.userChoice;
+    setPrompt(null);
+  }}>Install app</button>;
+}
 
 function Field({ label, value, onChange, type = 'text', placeholder }: { label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string }) {
   return <label><span>{label}</span><input required type={type} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} /></label>;
@@ -92,7 +114,7 @@ function NewsHome({ onLogin }: { onLogin: (ownerMode: boolean) => void }) {
   useEffect(() => { api.publicHome().then(setHome).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load school news.')); }, []);
   const dateValue = (value: string | null | undefined) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString() : 'Not announced';
   return <main className="news-page">
-    <header className="news-header"><div className="news-brand"><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>D-PURPLE PEARLS HALL</strong></div><nav><button className="secondary" onClick={() => onLogin(false)}>Student / Teacher Login</button><button className="primary" onClick={() => onLogin(true)}>Owner Login</button></nav></header>
+    <header className="news-header"><div className="news-brand"><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>D-PURPLE PEARLS HALL</strong></div><nav><InstallAppButton /><button className="secondary" onClick={() => onLogin(false)}>Student / Teacher Login</button><button className="primary" onClick={() => onLogin(true)}>Owner Login</button></nav></header>
     <section className="news-hero"><p className="eyebrow">SCHOOL ANNOUNCEMENTS</p><h1>News & Updates</h1><p>Important notices and dates from D Purple Pearls Hall.</p></section>
     {home && <section className="calendar-strip">
       <div><span>Vacation begins</span><strong>{dateValue(home.calendar?.vacation_date)}</strong></div>
@@ -116,6 +138,7 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
   const [teacherForm, setTeacherForm] = useState({ id: '', name: '' });
   const [passwordForm, setPasswordForm] = useState({ current: '', next: '', confirm: '' });
   const [selectedStudent, setSelectedStudent] = useState<StudentResultDetails | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{ title: string; filename: string; url: string } | null>(null);
   const [news, setNews] = useState<NewsPost[]>([]);
   const [newsForm, setNewsForm] = useState({ heading: '', body: '' });
   const [calendar, setCalendar] = useState<SchoolCalendar>({ vacation_date: '', results_release_date: '', resumption_date: '' });
@@ -136,6 +159,11 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
     } catch (error) { setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to load data.' }); }
   };
   useEffect(() => { void load(); }, [tab]);
+  useEffect(() => {
+    return () => {
+      if (pdfPreview) URL.revokeObjectURL(pdfPreview.url);
+    };
+  }, [pdfPreview]);
   const saveStudent = async (e: React.FormEvent) => { e.preventDefault(); try { await api.addStudent(studentForm.id, studentForm.name, studentForm.currentClass); setStudentForm({ id: '', name: '', currentClass: 'Nursery 1' }); setNotice({ type: 'success', text: 'Student added to the whitelist.' }); load(); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to save.' }); } };
   const saveTeacher = async (e: React.FormEvent) => { e.preventDefault(); try { await api.addTeacher(teacherForm.id, teacherForm.name); setTeacherForm({ id: '', name: '' }); setNotice({ type: 'success', text: 'Teacher added to the whitelist.' }); load(); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to save.' }); } };
   const remove = async (kind: 'student' | 'teacher', id: string) => { if (!confirm('Mark this account inactive and remove its login?')) return; try { kind === 'student' ? await api.deleteStudent(id) : await api.deleteTeacher(id); load(); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to delete.' }); } };
@@ -148,26 +176,62 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
       setNotice({ type: 'success', text: result.message });
     } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to change password.' }); }
   };
-  const downloadExport = async (dataset: 'students' | 'teachers' | 'results' | 'activity' | 'backup') => {
+  const previewExport = async (dataset: 'students' | 'teachers' | 'results' | 'activity' | 'backup') => {
     try {
-      await api.downloadOwnerExport(dataset);
-      setNotice({ type: 'success', text: dataset === 'backup' ? 'School data backup PDF downloaded.' : `${dataset} PDF downloaded.` });
+      const blob = await api.ownerExport(dataset);
+      const titles = {
+        students: 'Student list',
+        teachers: 'Teacher list',
+        results: 'Student results',
+        activity: 'Activity log',
+        backup: 'School data backup'
+      };
+      setPdfPreview({
+        title: titles[dataset],
+        filename: dataset === 'backup' ? 'school-portal-backup.pdf' : `${dataset}.pdf`,
+        url: URL.createObjectURL(blob)
+      });
     } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to download the data.' }); }
   };
   const postNews = async (e: React.FormEvent) => { e.preventDefault(); try { const result = await api.addNews(newsForm.heading, newsForm.body); setNews([result.news, ...news]); setNewsForm({ heading: '', body: '' }); setNotice({ type: 'success', text: 'News posted and visible on the school home page.' }); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to post news.' }); } };
   const removeNews = async (id: string) => { try { await api.deleteNews(id); setNews(news.filter((item) => item.id !== id)); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to remove news.' }); } };
   const saveCalendar = async (e: React.FormEvent) => { e.preventDefault(); try { const result = await api.saveCalendar(calendar); setCalendar(result.calendar); setNotice({ type: 'success', text: 'School dates saved and published on the home page.' }); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to save school dates.' }); } };
+  if (selectedStudent) {
+    return <PortalLayout title="Student record" onLogout={onLogout}>
+      <button className="secondary back-button" onClick={() => setSelectedStudent(null)}>Back to students</button>
+      <OwnerStudentResults details={selectedStudent} />
+      {pdfPreview && <PdfPreview preview={pdfPreview} onClose={() => setPdfPreview(null)} />}
+    </PortalLayout>;
+  }
   return <PortalLayout title="Owner console" onLogout={onLogout}>
     <nav className="tabs">{(['students', 'teachers', 'activity', 'news', 'calendar', 'password', 'data'] as const).map((item) => <button className={tab === item ? 'active' : ''} onClick={() => { setTab(item); setTimeout(load, 0); }} key={item}>{item === 'students' ? 'Students' : item === 'teachers' ? 'Teachers' : item === 'activity' ? 'Activity log' : item === 'news' ? 'School news' : item === 'calendar' ? 'School calendar' : item === 'password' ? 'Password' : 'Data & backups'}</button>)}</nav>
     {notice && <div className={`notice ${notice.type}`}>{notice.text}</div>}
-    {tab === 'students' && <><section className="panel"><h2>Add student to whitelist</h2><form className="student-add-form" onSubmit={saveStudent}><Field label="Admission number" value={studentForm.id} onChange={(v) => setStudentForm({ ...studentForm, id: v })} /><Field label="Full name" value={studentForm.name} onChange={(v) => setStudentForm({ ...studentForm, name: v })} /><label><span>Class</span><select value={studentForm.currentClass} onChange={(e) => setStudentForm({ ...studentForm, currentClass: e.target.value })}>{schoolClasses.map((item) => <option key={item}>{item}</option>)}</select></label><button className="primary">Add to whitelist</button></form></section><section className="panel class-register"><h2>Student whitelist and class register</h2><p className="muted">Select an admission number to open its score history, including inactive students.</p>{schoolClasses.map((className) => { const group = students.filter((student) => student.current_class === className); return group.length ? <div key={className}><h3>{className}</h3><table className="result-table"><thead><tr><th>Admission number</th><th>Student name</th><th>Login status</th><th>Action</th></tr></thead><tbody>{group.map((student) => <tr key={student.id}><td><button className="text-link" onClick={async () => { try { setSelectedStudent(await api.studentResults(student.id)); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to load student results.' }); } }}>{student.admission_number}</button></td><td>{student.name}</td><td><span className={student.active ? 'status active-status' : 'status'}>{student.active ? 'Active' : 'Inactive'}</span></td><td>{student.active && <button className="danger" onClick={() => remove('student', student.id)}>Deactivate</button>}</td></tr>)}</tbody></table></div> : null; })}{students.length === 0 && <p className="muted">No students have been added yet.</p>}</section>{selectedStudent && <OwnerStudentResults key={selectedStudent.student.id} details={selectedStudent} />}</>}
+    {tab === 'students' && <><section className="panel"><h2>Add student to whitelist</h2><form className="student-add-form" onSubmit={saveStudent}><Field label="Admission number" value={studentForm.id} onChange={(v) => setStudentForm({ ...studentForm, id: v })} /><Field label="Full name" value={studentForm.name} onChange={(v) => setStudentForm({ ...studentForm, name: v })} /><label><span>Class</span><select value={studentForm.currentClass} onChange={(e) => setStudentForm({ ...studentForm, currentClass: e.target.value })}>{schoolClasses.map((item) => <option key={item}>{item}</option>)}</select></label><button className="primary">Add to whitelist</button></form></section><section className="panel class-register"><h2>Student whitelist and class register</h2><p className="muted">Select an admission number to open its score history, including inactive students.</p>{schoolClasses.map((className) => { const group = students.filter((student) => student.current_class === className); return group.length ? <div key={className}><h3>{className}</h3><table className="result-table"><thead><tr><th>Admission number</th><th>Student name</th><th>Login status</th><th>Action</th></tr></thead><tbody>{group.map((student) => <tr key={student.id}><td><button className="text-link" onClick={async () => { try { setSelectedStudent(await api.studentResults(student.id)); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to load student results.' }); } }}>{student.admission_number}</button></td><td>{student.name}</td><td><span className={student.active ? 'status active-status' : 'status'}>{student.active ? 'Active' : 'Inactive'}</span></td><td>{student.active && <button className="danger" onClick={() => remove('student', student.id)}>Deactivate</button>}</td></tr>)}</tbody></table></div> : null; })}{students.length === 0 && <p className="muted">No students have been added yet.</p>}</section></>}
     {tab === 'teachers' && <section className="panel-grid"><div className="panel"><h2>Add teacher</h2><form onSubmit={saveTeacher}><Field label="Teacher ID" value={teacherForm.id} onChange={(v) => setTeacherForm({ ...teacherForm, id: v })} /><Field label="Full name" value={teacherForm.name} onChange={(v) => setTeacherForm({ ...teacherForm, name: v })} /><button className="primary">Add to whitelist</button></form></div><List title="Allowed teachers" empty="No teachers yet." rows={teachers.map((t) => ({ id: t.id, primary: t.teacher_id, secondary: t.name, active: t.active }))} onDelete={(id) => remove('teacher', id)} /></section>}
     {tab === 'activity' && <section className="panel"><h2>Recent sign-ins & result uploads</h2><button className="secondary refresh" onClick={load}>Refresh</button>{activity.length === 0 ? <p className="muted">No activity recorded yet.</p> : <div className="activity-list">{activity.map((item) => <div className="activity" key={item.id}><span className={`event-dot ${item.event === 'login' ? 'login' : 'upload'}`} /><div><strong>{item.event === 'login' ? 'Signed in' : 'Result uploaded'}</strong><p>{item.display_name ?? item.username ?? 'Deleted account'} · {item.role ?? 'unknown'}{item.event === 'result_uploaded' && ` · ${String(item.metadata.studentAdmissionNumber ?? '')} · ${String(item.metadata.className ?? '')} · ${String(item.metadata.term ?? '')}`}</p></div><time>{date(item.created_at)}</time></div>)}</div>}</section>}
     {tab === 'news' && <section className="panel-grid"><div className="panel"><h2>Post a school announcement</h2><p className="muted">New posts become visible on the public school home page immediately.</p><form onSubmit={postNews}><Field label="Heading" value={newsForm.heading} onChange={(v) => setNewsForm({ ...newsForm, heading: v })} /><label><span>Announcement</span><textarea required rows={8} maxLength={10000} value={newsForm.body} onChange={(e) => setNewsForm({ ...newsForm, body: e.target.value })} /></label><button className="primary">Post news</button></form></div><section className="panel"><h2>Published news</h2>{news.length ? news.map((item) => <article className="owner-news-item" key={item.id}><time>{date(item.created_at)}</time><h3>{item.heading}</h3><p>{item.body}</p><button className="danger" onClick={() => removeNews(item.id)}>Remove</button></article>) : <p className="muted">No news has been posted.</p>}</section></section>}
     {tab === 'calendar' && <section className="panel narrow"><h2>School calendar dates</h2><p className="muted">Set or update dates shown on the school home page. Dates are optional until confirmed.</p><form onSubmit={saveCalendar}><DateField label="Vacation begins" value={calendar.vacation_date ?? ''} onChange={(value) => setCalendar({ ...calendar, vacation_date: value || null })} /><DateField label="Results released" value={calendar.results_release_date ?? ''} onChange={(value) => setCalendar({ ...calendar, results_release_date: value || null })} /><DateField label="School resumes" value={calendar.resumption_date ?? ''} onChange={(value) => setCalendar({ ...calendar, resumption_date: value || null })} /><button className="primary">Save calendar</button></form><p className="muted">Class advancement runs automatically on the first portal request from September onward, once per year: Nursery 1–2, Primary 1–6, JSS 1–3, then SS 1–3. Graduated students keep their records.</p></section>}
     {tab === 'password' && <section className="panel narrow"><h2>Change owner password</h2><p className="muted">You will need your current password. Use at least 8 characters.</p><form onSubmit={changePassword}><Field label="Current password" type="password" value={passwordForm.current} onChange={(v) => setPasswordForm({ ...passwordForm, current: v })} /><Field label="New password" type="password" value={passwordForm.next} onChange={(v) => setPasswordForm({ ...passwordForm, next: v })} /><Field label="Confirm new password" type="password" value={passwordForm.confirm} onChange={(v) => setPasswordForm({ ...passwordForm, confirm: v })} /><button className="primary">Change password</button></form></section>}
-    {tab === 'data' && <section className="panel"><h2>School data exports & backups</h2><p className="muted">Download student, teacher, result, and activity reports as PDFs, or a complete PDF data backup. Backups include school records, scores, news, calendar, and activity, but intentionally exclude passwords and login credentials. Store downloaded files securely.</p><div className="export-grid"><button className="secondary" onClick={() => void downloadExport('students')}>Download student list (PDF)</button><button className="secondary" onClick={() => void downloadExport('teachers')}>Download teacher list (PDF)</button><button className="secondary" onClick={() => void downloadExport('results')}>Download results (PDF)</button><button className="secondary" onClick={() => void downloadExport('activity')}>Download activity log (PDF)</button><button className="primary" onClick={() => void downloadExport('backup')}>Download data backup (PDF)</button></div></section>}
+    {tab === 'data' && <section className="panel"><h2>School data exports & backups</h2><p className="muted">Preview and download student, teacher, result, and activity reports as PDFs, or a complete PDF data backup. Backups include school records, scores, news, calendar, and activity, but intentionally exclude passwords and login credentials. Store downloaded files securely.</p><div className="export-grid"><button className="secondary" onClick={() => void previewExport('students')}>View student list (PDF)</button><button className="secondary" onClick={() => void previewExport('teachers')}>View teacher list (PDF)</button><button className="secondary" onClick={() => void previewExport('results')}>View results (PDF)</button><button className="secondary" onClick={() => void previewExport('activity')}>View activity log (PDF)</button><button className="primary" onClick={() => void previewExport('backup')}>View data backup (PDF)</button></div></section>}
+    {pdfPreview && <PdfPreview preview={pdfPreview} onClose={() => setPdfPreview(null)} />}
   </PortalLayout>;
+}
+
+function PdfPreview({ preview, onClose }: { preview: { title: string; filename: string; url: string }; onClose: () => void }) {
+  const download = () => {
+    const link = document.createElement('a');
+    link.href = preview.url;
+    link.download = preview.filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  };
+  return <div className="pdf-preview-backdrop" role="presentation" onClick={onClose}>
+    <section className="pdf-preview" role="dialog" aria-modal="true" aria-label={`${preview.title} PDF preview`} onClick={(event) => event.stopPropagation()}>
+      <header><strong>{preview.title}</strong><div><button className="primary" onClick={download}>Download PDF</button><button className="secondary" onClick={onClose}>Close</button></div></header>
+      <iframe title={`${preview.title} PDF`} src={preview.url} />
+    </section>
+  </div>;
 }
 
 function List({ title, empty, rows, onDelete, onPrimaryClick }: { title: string; empty: string; rows: { id: string; primary: string; secondary: string; active: boolean }[]; onDelete: (id: string) => void; onPrimaryClick?: (id: string) => void }) {
@@ -181,17 +245,19 @@ function PrintableReportCard({ studentName, schoolId, term, results, summary }: 
     <div className="report-heading"><img src="/school-logo.jpg" alt="" /><div><p>D-PURPLE PEARLS HALL</p><h1>Term Report Card</h1></div></div>
     <div className="report-meta"><p><strong>Student:</strong> {studentName}</p><p><strong>School ID:</strong> {schoolId}</p><p><strong>Class:</strong> {classes || 'Not recorded'}</p><p><strong>Term:</strong> {term}</p><p><strong>Printed:</strong> {new Date().toLocaleDateString()}</p></div>
     <table className="result-table"><thead><tr><th>Subject</th><th>Score / 100</th><th>Letter grade</th></tr></thead><tbody>{results.map((result) => <tr key={result.id}><td>{result.subject}</td><td>{Number(result.score)}</td><td>{letterGrade(Number(result.score))}</td></tr>)}</tbody></table>
-    <div className="report-summary"><p><strong>Term average:</strong> {average === null ? 'Not available' : `${Number(average).toFixed(2)} / 100`}</p><p><strong>Rank:</strong> {summary ? `#${summary.rank} of ${summary.totalStudents}` : 'Not available'}</p></div>
+    <div className="report-summary"><p><strong>Term average:</strong> {average === null ? 'Not available' : `${Number(average).toFixed(2)} / 100`}</p><p><strong>Class rank:</strong> {summary ? `#${summary.rank} of ${summary.totalStudents} in ${summary.className}` : 'Not available'}</p></div>
     <p className="report-motto">Leading our young pearls to excellence.</p>
   </section>;
 }
 
 function OwnerStudentResults({ details }: { details: StudentResultDetails }) {
   const [term, setTerm] = useState(details.summaries[0]?.term ?? 'Term 1');
-  const summary = details.summaries.find((item) => item.term === term);
-  const rankings = details.rankings.filter((item) => item.term === term);
-  const results = details.results.filter((item) => item.term === term);
-  return <section className="panel owner-results"><h2>{details.student.admission_number} · {details.student.name}</h2><p className="muted">Scores and class ranking for every student with results in the selected term.</p><label><span>View term</span><select value={term} onChange={(e) => setTerm(e.target.value)}><option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label>{summary && <div className="summary-grid"><div className="summary-card"><span>{summary.term} average</span><strong>{Number(summary.average).toFixed(2)}<small>/100</small></strong><p>Ranked <b>#{summary.rank}</b> of {summary.totalStudents} students</p></div></div>}{results.length > 0 && <><button type="button" className="secondary print-button" onClick={() => window.print()}>Print term report card</button><PrintableReportCard studentName={details.student.name} schoolId={details.student.admission_number} term={term} results={results} summary={summary} /></>}<h3>Student scores</h3>{results.length === 0 ? <p className="muted">No scores for this term.</p> : <div className="result-table-wrap"><table className="result-table"><thead><tr><th>Class</th><th>Subject</th><th>Score</th><th>Letter grade</th></tr></thead><tbody>{results.map((result) => <tr key={result.id}><td>{result.class_name}</td><td>{result.subject}</td><td>{Number(result.score)}</td><td>{letterGrade(Number(result.score))}</td></tr>)}</tbody></table></div>}<h3>All student rankings</h3>{rankings.length === 0 ? <p className="muted">No rankings are available for this term.</p> : <div className="result-table-wrap"><table className="result-table"><thead><tr><th>Rank</th><th>Admission number</th><th>Student</th><th>Average / 100</th></tr></thead><tbody>{rankings.map((ranking) => <tr className={ranking.student_id === details.student.id ? 'highlight-row' : ''} key={`${ranking.term}-${ranking.student_id}`}><td>#{ranking.rank}</td><td>{ranking.admission_number}</td><td>{ranking.name}</td><td>{Number(ranking.average).toFixed(2)}</td></tr>)}</tbody></table></div>}</section>;
+  const availableClasses = [...new Set(details.summaries.filter((item) => item.term === term).map((item) => item.className))];
+  const [className, setClassName] = useState(availableClasses[0] ?? '');
+  const summary = details.summaries.find((item) => item.term === term && item.className === className);
+  const rankings = details.rankings.filter((item) => item.term === term && item.class_name === className);
+  const results = details.results.filter((item) => item.term === term && item.class_name === className);
+  return <section className="panel owner-results"><h2>{details.student.admission_number} · {details.student.name}</h2><p className="muted">Scores and class ranking for the selected term and class.</p><div className="filter-row"><label><span>View term</span><select value={term} onChange={(e) => { const nextTerm = e.target.value; setTerm(nextTerm); setClassName(details.summaries.find((item) => item.term === nextTerm)?.className ?? ''); }}><option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label><label><span>View class</span><select value={className} onChange={(e) => setClassName(e.target.value)}>{availableClasses.map((item) => <option key={item}>{item}</option>)}</select></label></div>{summary && <div className="summary-grid"><div className="summary-card"><span>{summary.term} · {summary.className} average</span><strong>{Number(summary.average).toFixed(2)}<small>/100</small></strong><p>Ranked <b>#{summary.rank}</b> of {summary.totalStudents} students in {summary.className}</p></div></div>}{results.length > 0 && <><button type="button" className="secondary print-button" onClick={() => window.print()}>Print term report card</button><PrintableReportCard studentName={details.student.name} schoolId={details.student.admission_number} term={term} results={results} summary={summary} /></>}<h3>Student scores</h3>{results.length === 0 ? <p className="muted">No scores for this term and class.</p> : <div className="result-table-wrap"><table className="result-table"><thead><tr><th>Class</th><th>Subject</th><th>Score</th><th>Letter grade</th></tr></thead><tbody>{results.map((result) => <tr key={result.id}><td>{result.class_name}</td><td>{result.subject}</td><td>{Number(result.score)}</td><td>{letterGrade(Number(result.score))}</td></tr>)}</tbody></table></div>}<h3>{className} rankings for {term}</h3>{rankings.length === 0 ? <p className="muted">No rankings are available for this class and term.</p> : <div className="result-table-wrap"><table className="result-table"><thead><tr><th>Rank</th><th>Admission number</th><th>Student</th><th>Average / 100</th></tr></thead><tbody>{rankings.map((ranking) => <tr className={ranking.student_id === details.student.id ? 'highlight-row' : ''} key={`${ranking.term}-${ranking.class_name}-${ranking.student_id}`}><td>#{ranking.rank}</td><td>{ranking.admission_number}</td><td>{ranking.name}</td><td>{Number(ranking.average).toFixed(2)}</td></tr>)}</tbody></table></div>}</section>;
 }
 
 function TeacherPanel({ onLogout }: { onLogout: () => void }) {
@@ -220,11 +286,18 @@ function StudentPanel({ user, onLogout }: { user: User; onLogout: () => void }) 
   const [results, setResults] = useState<Result[]>([]);
   const [summaries, setSummaries] = useState<TermSummary[]>([]);
   const [term, setTerm] = useState('all');
+  const [className, setClassName] = useState('all');
   const [notice, setNotice] = useState<Notice>(null);
   useEffect(() => { api.myResults().then((response) => { setResults(response.results); setSummaries(response.summaries); }).catch((error) => setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to load results.' })); }, []);
-  const visibleResults = term === 'all' ? results : results.filter((result) => result.term === term);
-  const visibleSummary = summaries.find((summary) => summary.term === term);
-  return <PortalLayout title="Student workspace" onLogout={onLogout}><section className="panel"><h2>Your term performance</h2>{notice && <div className="notice error">{notice.text}</div>}<div className="summary-grid">{(term === 'all' ? summaries : visibleSummary ? [visibleSummary] : []).map((summary) => <div className="summary-card" key={summary.term}><span>{summary.term}</span><strong>{Number(summary.average).toFixed(2)}<small>/100</small></strong><p>Ranked <b>#{summary.rank}</b> of {summary.totalStudents} students</p></div>)}</div><label><span>View term</span><select value={term} onChange={(e) => setTerm(e.target.value)}><option value="all">All terms</option><option>Term 1</option><option>Term 2</option><option>Term 3</option><option>Unassigned</option></select></label>{term !== 'all' && visibleResults.length > 0 && <><button type="button" className="secondary print-button" onClick={() => window.print()}>Print term report card</button><PrintableReportCard studentName={user.displayName} schoolId={user.email} term={term} results={visibleResults} summary={visibleSummary} /></>}{visibleResults.length === 0 ? <p className="muted">No results have been uploaded for this term.</p> : <div className="result-table-wrap"><table className="result-table"><thead><tr><th>Term</th><th>Class</th><th>Subject</th><th>Grade in number</th><th>Letter grade</th></tr></thead><tbody>{visibleResults.map((result) => <tr key={result.id}><td>{result.term}</td><td>{result.class_name}</td><td>{result.subject}</td><td>{Number(result.score)}</td><td>{letterGrade(Number(result.score))}</td></tr>)}</tbody></table></div>}</section></PortalLayout>;
+  const filteredTermResults = term === 'all' ? results : results.filter((result) => result.term === term);
+  const availableClasses = [...new Set(filteredTermResults.map((result) => result.class_name))];
+  const visibleResults = filteredTermResults.filter((result) => className === 'all' || result.class_name === className);
+  const visibleSummaries = summaries.filter((summary) =>
+    (term === 'all' || summary.term === term) &&
+    (className === 'all' || summary.className === className)
+  );
+  const visibleSummary = summaries.find((summary) => summary.term === term && summary.className === className);
+  return <PortalLayout title="Student workspace" onLogout={onLogout}><section className="panel"><h2>Your term performance</h2>{notice && <div className="notice error">{notice.text}</div>}<div className="summary-grid">{visibleSummaries.map((summary) => <div className="summary-card" key={`${summary.term}-${summary.className}`}><span>{summary.term} · {summary.className}</span><strong>{Number(summary.average).toFixed(2)}<small>/100</small></strong><p>Ranked <b>#{summary.rank}</b> of {summary.totalStudents} students in {summary.className}</p></div>)}</div><div className="filter-row"><label><span>View term</span><select value={term} onChange={(e) => { setTerm(e.target.value); setClassName('all'); }}><option value="all">All terms</option><option>Term 1</option><option>Term 2</option><option>Term 3</option><option>Unassigned</option></select></label><label><span>View class</span><select value={className} onChange={(e) => setClassName(e.target.value)}><option value="all">All classes</option>{availableClasses.map((item) => <option key={item}>{item}</option>)}</select></label></div>{term !== 'all' && className !== 'all' && visibleResults.length > 0 && <><button type="button" className="secondary print-button" onClick={() => window.print()}>Print term report card</button><PrintableReportCard studentName={user.displayName} schoolId={user.email} term={term} results={visibleResults} summary={visibleSummary} /></>}{visibleResults.length === 0 ? <p className="muted">No results have been uploaded for this term and class.</p> : <div className="result-table-wrap"><table className="result-table"><thead><tr><th>Term</th><th>Class</th><th>Subject</th><th>Grade in number</th><th>Letter grade</th></tr></thead><tbody>{visibleResults.map((result) => <tr key={result.id}><td>{result.term}</td><td>{result.class_name}</td><td>{result.subject}</td><td>{Number(result.score)}</td><td>{letterGrade(Number(result.score))}</td></tr>)}</tbody></table></div>}</section></PortalLayout>;
 }
 
 function letterGrade(score: number) {
@@ -240,13 +313,20 @@ function letterGrade(score: number) {
 }
 
 function PortalLayout({ title, onLogout, children }: { title: string; onLogout: () => void; children: React.ReactNode }) {
-  return <div className="portal"><header><div><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>{title}</strong></div><button className="secondary" onClick={onLogout}>Sign out</button></header><main className="content">{children}</main><div className="book-float" aria-hidden="true" /></div>;
+  return <div className="portal"><header><div><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>{title}</strong></div><div className="portal-actions"><InstallAppButton /><button className="secondary" onClick={onLogout}>Sign out</button></div></header><main className="content">{children}</main><div className="book-float" aria-hidden="true" /></div>;
 }
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [showLogin, setShowLogin] = useState(false);
   const [ownerMode, setOwnerMode] = useState(false);
+  useEffect(() => {
+    if ('serviceWorker' in navigator && import.meta.env.PROD) {
+      void navigator.serviceWorker.register('/sw.js').catch((error: unknown) => {
+        console.error('Unable to register the school portal service worker.', error);
+      });
+    }
+  }, []);
   if (!user && !showLogin) return <NewsHome onLogin={(isOwner) => { setOwnerMode(isOwner); setShowLogin(true); }} />;
   if (!user) return <Login key={String(ownerMode)} initialOwnerMode={ownerMode} onBack={() => setShowLogin(false)} onLogin={(nextUser, token) => { localStorage.setItem('token', token); setUser(nextUser); }} />;
   const logout = () => { localStorage.removeItem('token'); setUser(null); };

@@ -12,11 +12,14 @@ Full-stack school whitelist portal built with React/Vite/TypeScript, an Express/
 - Students can be entered in Nigerian class order (Nursery 1-2, Primary 1-6, JSS 1-3, SS 1-3); classes advance once annually from September, and SS 3 advances to Graduated.
 - Teachers and owners can upload term results for an active student, including the student's current class; the class is retained with every result and in the upload history.
 - Students see each term average out of 100 and their rank among students with results in that term.
+- Student rankings are calculated within each class and term, not across the whole school.
 - Students and owners can print a term report card showing subjects, scores, letter grades, average, and ranking.
 - Owners can select an admission number in the student list to inspect the student's scores and the complete term ranking.
 - Owner activity page lists login and result-upload events with timestamps.
 - Students and teachers can reset their own password without owner approval by entering their school ID and the email address registered to their active account.
 - The owner can download student, teacher, result, and activity reports as PDFs, plus a complete PDF data backup. Backups exclude passwords, password hashes, and tokens and should be stored securely.
+- Owners can preview the branded PDF reports in the portal before downloading. Clicking a student's admission number opens a dedicated student-results page with class rankings.
+- The secure online portal is installable as a Progressive Web App on supported browsers and can be added to a phone or computer home screen.
 - SQL migration and create-only environment-driven owner seed, so an owner-changed password persists across restarts; no credentials or secrets are committed.
 
 ## Local setup

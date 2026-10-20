@@ -20,7 +20,7 @@ export const api = {
     request<{ message: string }>('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ role, schoolId, email, newPassword }) }),
   changeOwnerPassword: (currentPassword: string, newPassword: string) =>
     request<{ message: string }>('/owner/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
-  downloadOwnerExport: async (dataset: 'students' | 'teachers' | 'results' | 'activity' | 'backup') => {
+  ownerExport: async (dataset: 'students' | 'teachers' | 'results' | 'activity' | 'backup') => {
     const token = localStorage.getItem('token');
     const endpoint = dataset === 'backup' ? '/owner/backup' : `/owner/exports/${dataset}`;
     const response = await fetch(`${API_URL}${endpoint}`, {
@@ -30,15 +30,7 @@ export const api = {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.error ?? 'Unable to download the export.');
     }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = dataset === 'backup' ? 'school-portal-backup.pdf' : `${dataset}.pdf`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return response.blob();
   },
   registerStudent: (admissionNumber: string, email: string, password: string) =>
     request<{ message: string }>('/auth/register/student', { method: 'POST', body: JSON.stringify({ admissionNumber, email, password }) }),
@@ -71,8 +63,8 @@ export type Student = { id: string; admission_number: string; name: string; acti
 export type Teacher = { id: string; teacher_id: string; name: string; active: boolean; created_at: string };
 export type Activity = { id: number; event: string; metadata: Record<string, unknown>; created_at: string; username?: string; display_name?: string; role?: string };
 export type Result = { id: string; term: string; class_name: string; subject: string; score: number; created_at: string };
-export type TermSummary = { term: string; average: number; rank: number; totalStudents: number };
-export type Ranking = { term: string; student_id: string; admission_number: string; name: string; average: number; rank: number };
+export type TermSummary = { term: string; className: string; average: number; rank: number; totalStudents: number };
+export type Ranking = { term: string; class_name: string; student_id: string; admission_number: string; name: string; average: number; rank: number };
 export type StudentResultDetails = {
   student: Student;
   results: Result[];
