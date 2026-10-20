@@ -1,22 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { createTextPdf } from './pdf.js';
+import { createTablePdf } from './pdf.js';
 
 describe('PDF data exports', () => {
-  it('creates a valid multi-page PDF and escapes text content', () => {
-    const pdf = createTextPdf('Student (list)', [
-      'Admission number: ST-001',
-      'Student name: A (Pearl) \\ Student'
-    ]);
+  it('creates a table-formatted PDF and escapes text content', () => {
+    const pdf = createTablePdf('Student List', [{
+      title: 'Student List',
+      headers: ['admission_number', 'name', 'current_class'],
+      rows: [
+        { admission_number: 'ST-001', name: 'A (Pearl) \\ Student', current_class: 'JSS 1' }
+      ]
+    }]);
     const text = pdf.toString('ascii');
     expect(text.startsWith('%PDF-1.4')).toBe(true);
     expect(text).toContain('/Count 1');
-    expect(text).toContain('Student \\(list\\)');
+    expect(text).toContain('/MediaBox [0 0 842 595]');
+    expect(text).toContain('(Admission Number) Tj');
     expect(text).toContain('A \\(Pearl\\) \\\\ Student');
+    expect(text).toContain(' re S');
     expect(text.endsWith('%%EOF')).toBe(true);
   });
 
-  it('splits long exports across PDF pages', () => {
-    const pdf = createTextPdf('Data backup', Array.from({ length: 60 }, (_, index) => `Record ${index + 1}`));
-    expect(pdf.toString('ascii')).toContain('/Count 2');
+  it('repeats table headings across pages for long exports', () => {
+    const pdf = createTablePdf('Student List', [{
+      title: 'Student List',
+      headers: ['admission_number', 'name', 'current_class'],
+      rows: Array.from({ length: 60 }, (_, index) => ({
+        admission_number: `ST-${index + 1}`,
+        name: `Student ${index + 1}`,
+        current_class: 'JSS 1'
+      }))
+    }]);
+    const text = pdf.toString('ascii');
+    expect(text).toMatch(/\/Count [2-9]/);
+    expect((text.match(/\(Admission Number\) Tj/g) ?? []).length).toBeGreaterThan(1);
   });
 });

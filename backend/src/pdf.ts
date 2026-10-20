@@ -2,75 +2,158 @@ function cleanText(value: string) {
   return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '?');
 }
 
-function wrapLine(line: string, width: number) {
-  const words = cleanText(line).split(/\s+/);
-  const wrapped: string[] = [];
-  let current = '';
+function escapePdfText(value: string) {
+  return cleanText(value).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+}
+
+function wrapCell(value: string, width: number, maxLines = 8) {
+  const words = cleanText(value).split(/\s+/);
+  const lines: string[] = [];
+  let line = '';
   for (const word of words) {
     if (word.length > width) {
-      if (current) wrapped.push(current);
+      if (line) lines.push(line);
+      line = '';
       for (let offset = 0; offset < word.length; offset += width) {
-        const segment = word.slice(offset, offset + width);
-        if (segment.length === width) wrapped.push(segment);
-        else current = segment;
+        const part = word.slice(offset, offset + width);
+        if (part.length === width) lines.push(part);
+        else line = part;
       }
-    } else if (!current) {
-      current = word;
-    } else if (current.length + word.length + 1 <= width) {
-      current += ` ${word}`;
+    } else if (!line) {
+      line = word;
+    } else if (line.length + word.length + 1 <= width) {
+      line += ` ${word}`;
     } else {
-      wrapped.push(current);
-      current = word;
+      lines.push(line);
+      line = word;
     }
   }
-  if (current) wrapped.push(current);
-  return wrapped.length ? wrapped : [''];
-}
-
-function escapePdfText(value: string) {
-  return value.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-}
-
-export function createTextPdf(title: string, contentLines: string[]) {
-  const lines = [title, '='.repeat(Math.min(80, title.length)), ...contentLines]
-    .flatMap((line) => wrapLine(line, 94));
-  const pageLines = 52;
-  const pages: string[][] = [];
-  for (let index = 0; index < lines.length; index += pageLines) {
-    pages.push(lines.slice(index, index + pageLines));
+  if (line) lines.push(line);
+  if (!lines.length) return [''];
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    lines[maxLines - 1] = `${lines[maxLines - 1].slice(0, Math.max(0, width - 3))}...`;
   }
-  if (!pages.length) pages.push([]);
+  return lines;
+}
+
+function cellValue(value: unknown) {
+  if (value instanceof Date) return value.toLocaleString();
+  if (typeof value === 'object' && value !== null) return JSON.stringify(value);
+  return String(value ?? '');
+}
+
+export type PdfTableSection = {
+  title: string;
+  headers: readonly string[];
+  rows: Array<Record<string, unknown>>;
+};
+
+export function createTablePdf(title: string, sections: PdfTableSection[]) {
+  const pageWidth = 842;
+  const margin = 36;
+  const tableWidth = pageWidth - margin * 2;
+  const headerHeight = 26;
+  const bottomLimit = 42;
+  const pageContents: string[][] = [];
+  let commands: string[] = [];
+  let y = 0;
+
+  const text = (value: string, x: number, baseline: number, font = 'F1', size = 8) =>
+    `BT /${font} ${size} Tf 1 0 0 1 ${x.toFixed(2)} ${baseline.toFixed(2)} Tm (${escapePdfText(value)}) Tj ET`;
+
+  const startPage = (sectionTitle: string, headers: readonly string[]) => {
+    commands = [];
+    pageContents.push(commands);
+    commands.push(text(title, margin, 555, 'F2', 16));
+    commands.push(text(sectionTitle, margin, 535, 'F2', 10));
+    const columnWidth = tableWidth / headers.length;
+    commands.push('0.91 0.87 0.96 rg');
+    commands.push(`${margin} 492 ${tableWidth} ${headerHeight} re f`);
+    commands.push('0.50 0.39 0.64 RG 0.6 w');
+    commands.push(`${margin} 492 ${tableWidth} ${headerHeight} re S`);
+    headers.forEach((header, index) => {
+      const x = margin + index * columnWidth;
+      if (index > 0) commands.push(`${x.toFixed(2)} 492 m ${x.toFixed(2)} 518 l S`);
+      commands.push(text(header.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()), x + 5, 502, 'F2', 8));
+    });
+    y = 492;
+  };
+
+  for (const section of sections) {
+    if (!section.headers.length) continue;
+    const rows = section.rows.length
+      ? section.rows
+      : [{ [section.headers[0]]: 'No records found' }];
+    if (!commands.length || y < 110) startPage(section.title, section.headers);
+    else {
+      commands.push(text(section.title, margin, y - 17, 'F2', 10));
+      y -= 28;
+      if (y < bottomLimit + headerHeight) startPage(section.title, section.headers);
+      else {
+        const columnWidth = tableWidth / section.headers.length;
+        commands.push('0.91 0.87 0.96 rg');
+        commands.push(`${margin} ${(y - headerHeight).toFixed(2)} ${tableWidth} ${headerHeight} re f`);
+        commands.push('0.50 0.39 0.64 RG 0.6 w');
+        commands.push(`${margin} ${(y - headerHeight).toFixed(2)} ${tableWidth} ${headerHeight} re S`);
+        section.headers.forEach((header, index) => {
+          const x = margin + index * columnWidth;
+          if (index > 0) commands.push(`${x.toFixed(2)} ${(y - headerHeight).toFixed(2)} m ${x.toFixed(2)} ${y.toFixed(2)} l S`);
+          commands.push(text(header.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()), x + 5, y - 16, 'F2', 8));
+        });
+        y -= headerHeight;
+      }
+    }
+
+    const columnWidth = tableWidth / section.headers.length;
+    for (const row of rows) {
+      const cells = section.headers.map((header) => {
+        const value = wrapCell(cellValue(row[header]), Math.max(10, Math.floor((columnWidth - 10) / 4.2)));
+        return value;
+      });
+      const rowHeight = Math.max(24, Math.max(...cells.map((lines) => lines.length)) * 10 + 10);
+      if (y - rowHeight < bottomLimit) startPage(section.title, section.headers);
+      const rowBottom = y - rowHeight;
+      commands.push('0.72 0.69 0.77 RG 0.45 w');
+      commands.push(`${margin} ${rowBottom.toFixed(2)} ${tableWidth} ${rowHeight.toFixed(2)} re S`);
+      cells.forEach((lines, index) => {
+        const x = margin + index * columnWidth;
+        if (index > 0) commands.push(`${x.toFixed(2)} ${rowBottom.toFixed(2)} m ${x.toFixed(2)} ${y.toFixed(2)} l S`);
+        lines.forEach((line, lineIndex) => {
+          commands.push(text(line, x + 5, y - 14 - lineIndex * 10, 'F1', 8));
+        });
+      });
+      y = rowBottom;
+    }
+    commands.push(text(`${section.rows.length} record${section.rows.length === 1 ? '' : 's'}`, margin, Math.max(bottomLimit - 8, y - 14), 'F1', 8));
+    y -= 27;
+  }
+
+  if (!pageContents.length) startPage(title, ['Information']);
 
   const objects = new Map<number, Buffer>();
-  const pageIds = pages.map((_, index) => 5 + index * 2);
+  const pageIds = pageContents.map((_, index) => 6 + index * 2);
   objects.set(1, Buffer.from('<< /Type /Catalog /Pages 2 0 R >>', 'ascii'));
-  objects.set(2, Buffer.from(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`, 'ascii'));
+  objects.set(2, Buffer.from(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageContents.length} >>`, 'ascii'));
   objects.set(3, Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', 'ascii'));
+  objects.set(4, Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>', 'ascii'));
 
-  pages.forEach((pageLines, index) => {
-    const contentId = 4 + index * 2;
+  pageContents.forEach((page, index) => {
+    const contentId = 5 + index * 2;
     const pageId = pageIds[index];
-    const text = [
-      'BT',
-      '/F1 9 Tf',
-      '42 750 Td',
-      '12 TL',
-      ...pageLines.flatMap((line) => [`(${escapePdfText(line)}) Tj`, 'T*']),
-      'ET'
-    ].join('\n');
-    const content = Buffer.from(text, 'ascii');
+    const content = Buffer.from(page.join('\n'), 'ascii');
     objects.set(contentId, Buffer.concat([
       Buffer.from(`<< /Length ${content.length} >>\nstream\n`, 'ascii'),
       content,
       Buffer.from('\nendstream', 'ascii')
     ]));
     objects.set(pageId, Buffer.from(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} 595] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentId} 0 R >>`,
       'ascii'
     ));
   });
 
-  const objectCount = 3 + pages.length * 2;
+  const objectCount = 4 + pageContents.length * 2;
   const header = Buffer.from('%PDF-1.4\n', 'ascii');
   const chunks: Buffer[] = [header];
   let byteOffset = header.length;

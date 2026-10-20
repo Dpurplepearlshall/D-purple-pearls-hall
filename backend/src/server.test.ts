@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashPassword, comparePassword } from './auth.js';
-import { ownerPasswordResetSchema, resultSchema, selfServicePasswordResetSchema, studentSchema } from './validation.js';
+import { resultSchema, selfServicePasswordResetSchema, studentSchema } from './validation.js';
 
 describe('password security', () => {
   it('hashes and verifies passwords without storing plaintext', async () => {
@@ -8,24 +8,6 @@ describe('password security', () => {
     expect(hash).not.toContain('a-secure-password');
     expect(await comparePassword('a-secure-password', hash)).toBe(true);
     expect(await comparePassword('wrong-password', hash)).toBe(false);
-  });
-
-  it('validates owner password resets for school accounts only', () => {
-    expect(ownerPasswordResetSchema.safeParse({
-      role: 'student',
-      schoolId: 'ST-001',
-      temporaryPassword: 'secure-temp-pass'
-    }).success).toBe(true);
-    expect(ownerPasswordResetSchema.safeParse({
-      role: 'owner',
-      schoolId: 'Umm Raaidah',
-      temporaryPassword: 'secure-temp-pass'
-    }).success).toBe(false);
-    expect(ownerPasswordResetSchema.safeParse({
-      role: 'teacher',
-      schoolId: 'T-001',
-      temporaryPassword: 'short'
-    }).success).toBe(false);
   });
 
   it('validates self-service password resets against school IDs and registered email format', () => {

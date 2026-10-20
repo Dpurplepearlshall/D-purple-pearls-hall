@@ -10,12 +10,6 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(8).max(128)
 });
 
-export const ownerPasswordResetSchema = z.object({
-  role: z.enum(['student', 'teacher']),
-  schoolId: z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9/-]+$/),
-  temporaryPassword: z.string().min(8).max(128)
-});
-
 export const selfServicePasswordResetSchema = z.object({
   role: z.enum(['student', 'teacher']),
   schoolId: z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9/-]+$/),

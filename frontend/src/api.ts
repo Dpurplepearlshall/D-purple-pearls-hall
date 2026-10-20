@@ -20,8 +20,6 @@ export const api = {
     request<{ message: string }>('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ role, schoolId, email, newPassword }) }),
   changeOwnerPassword: (currentPassword: string, newPassword: string) =>
     request<{ message: string }>('/owner/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
-  resetAccountPassword: (role: 'student' | 'teacher', schoolId: string, temporaryPassword: string) =>
-    request<{ message: string }>('/owner/accounts/reset-password', { method: 'POST', body: JSON.stringify({ role, schoolId, temporaryPassword }) }),
   downloadOwnerExport: async (dataset: 'students' | 'teachers' | 'results' | 'activity' | 'backup') => {
     const token = localStorage.getItem('token');
     const endpoint = dataset === 'backup' ? '/owner/backup' : `/owner/exports/${dataset}`;

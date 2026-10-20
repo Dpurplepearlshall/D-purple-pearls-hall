@@ -4,8 +4,8 @@ import { config } from './config.js';
 import { pool, query } from './db.js';
 import { authenticate, comparePassword, hashPassword, issueToken, requireRole } from './auth.js';
 import { errorHandler, notFound } from './middleware.js';
-import { changePasswordSchema, loginSchema, newsSchema, ownerPasswordResetSchema, registrationSchema, resultSchema, schoolCalendarSchema, selfServicePasswordResetSchema, studentSchema, teacherRegistrationSchema, teacherSchema } from './validation.js';
-import { createTextPdf } from './pdf.js';
+import { changePasswordSchema, loginSchema, newsSchema, registrationSchema, resultSchema, schoolCalendarSchema, selfServicePasswordResetSchema, studentSchema, teacherRegistrationSchema, teacherSchema } from './validation.js';
+import { createTablePdf } from './pdf.js';
 
 const app = express();
 app.use(cors({ origin: config.frontendUrl, credentials: false }));
@@ -66,18 +66,6 @@ async function logActivity(userId: string | null, event: string, metadata: Recor
     event,
     JSON.stringify(metadata)
   ]);
-}
-
-function exportLines(headers: readonly string[], rows: Array<Record<string, unknown>>) {
-  return [
-    `Records: ${rows.length}`,
-    '',
-    ...rows.flatMap((row, index) => [
-      `Record ${index + 1}`,
-      ...headers.map((header) => `${header.replace(/_/g, ' ')}: ${row[header] instanceof Date ? (row[header] as Date).toISOString() : typeof row[header] === 'object' && row[header] !== null ? JSON.stringify(row[header]) : String(row[header] ?? '')}`),
-      ''
-    ])
-  ];
 }
 
 app.get('/api/health', async (_req, res, next) => {
@@ -296,35 +284,6 @@ app.post('/api/owner/password', authenticate, requireRole('owner'), async (req, 
   } catch (error) { next(error); }
 });
 
-app.post('/api/owner/accounts/reset-password', authenticate, requireRole('owner'), async (req, res, next) => {
-  try {
-    const input = ownerPasswordResetSchema.parse(req.body);
-    const account = input.role === 'student'
-      ? await query<{ id: string }>(
-        `SELECT u.id FROM allowed_students s
-         JOIN users u ON u.student_id = s.id
-         WHERE s.admission_number = $1 AND s.active = true AND u.role = 'student'`,
-        [input.schoolId]
-      )
-      : await query<{ id: string }>(
-        `SELECT u.id FROM allowed_teachers t
-         JOIN users u ON u.teacher_id = t.id
-         WHERE t.teacher_id = $1 AND t.active = true AND u.role = 'teacher'`,
-        [input.schoolId]
-      );
-    if (!account.rowCount) {
-      res.status(404).json({ error: 'No active registered account matches that school ID.' });
-      return;
-    }
-    await query('UPDATE users SET password_hash = $1 WHERE id = $2', [
-      await hashPassword(input.temporaryPassword),
-      account.rows[0].id
-    ]);
-    await logActivity(req.user!.id, 'owner_password_reset', { role: input.role, schoolId: input.schoolId });
-    res.json({ message: `Password reset for ${input.schoolId}. Share the replacement password with the account holder securely.` });
-  } catch (error) { next(error); }
-});
-
 app.get('/api/owner/students', authenticate, requireRole('owner'), async (_req, res, next) => {
   try {
     const result = await query('SELECT id, admission_number, name, active, current_class, created_at FROM allowed_students ORDER BY current_class, name');
@@ -407,28 +366,28 @@ app.get('/api/owner/exports/:dataset', authenticate, requireRole('owner'), async
       students: {
         filename: 'students.pdf',
         title: 'Student List',
-        headers: ['admission_number', 'name', 'current_class', 'active', 'created_at'],
-        sql: 'SELECT admission_number, name, current_class, active, created_at FROM allowed_students ORDER BY current_class, name'
+        headers: ['admission_number', 'name', 'current_class'],
+        sql: 'SELECT admission_number, name, current_class FROM allowed_students ORDER BY current_class, name'
       },
       teachers: {
         filename: 'teachers.pdf',
         title: 'Teacher List',
-        headers: ['teacher_id', 'name', 'active', 'created_at'],
-        sql: 'SELECT teacher_id, name, active, created_at FROM allowed_teachers ORDER BY name'
+        headers: ['teacher_id', 'name'],
+        sql: 'SELECT teacher_id, name FROM allowed_teachers ORDER BY name'
       },
       results: {
         filename: 'results.pdf',
         title: 'Student Results',
-        headers: ['admission_number', 'student_name', 'class_name', 'term', 'subject', 'score', 'created_at'],
-        sql: `SELECT s.admission_number, s.name AS student_name, r.class_name, r.term, r.subject, r.score, r.created_at
+        headers: ['admission_number', 'student_name', 'class_name', 'term', 'subject', 'score'],
+        sql: `SELECT s.admission_number, s.name AS student_name, r.class_name, r.term, r.subject, r.score
               FROM results r JOIN allowed_students s ON s.id = r.student_id
               ORDER BY s.admission_number, r.term, r.created_at`
       },
       activity: {
         filename: 'activity.pdf',
         title: 'School Activity Log',
-        headers: ['event', 'username', 'display_name', 'role', 'metadata', 'created_at'],
-        sql: `SELECT a.event, u.username, u.display_name, u.role, a.metadata, a.created_at
+        headers: ['event', 'username', 'display_name', 'role', 'metadata', 'event_time'],
+        sql: `SELECT a.event, u.username, u.display_name, u.role, a.metadata, a.created_at AS event_time
               FROM activity_logs a LEFT JOIN users u ON u.id = a.user_id
               ORDER BY a.created_at DESC`
       }
@@ -441,39 +400,35 @@ app.get('/api/owner/exports/:dataset', authenticate, requireRole('owner'), async
     const dataset = datasets[requestedDataset as keyof typeof datasets];
     const rows = await query(dataset.sql);
     res.set('Cache-Control', 'no-store');
-    res.attachment(dataset.filename).type('application/pdf').send(createTextPdf(dataset.title, exportLines(dataset.headers, rows.rows)));
+    res.attachment(dataset.filename).type('application/pdf').send(createTablePdf(dataset.title, [
+      { title: dataset.title, headers: dataset.headers, rows: rows.rows }
+    ]));
   } catch (error) { next(error); }
 });
 
 app.get('/api/owner/backup', authenticate, requireRole('owner'), async (_req, res, next) => {
   try {
     const [students, teachers, results, news, calendar, activity] = await Promise.all([
-      query('SELECT admission_number, name, current_class, active, created_at FROM allowed_students ORDER BY admission_number'),
-      query('SELECT teacher_id, name, active, created_at FROM allowed_teachers ORDER BY teacher_id'),
-      query(`SELECT s.admission_number, s.name AS student_name, r.class_name, r.term, r.subject, r.score, r.created_at
+      query('SELECT admission_number, name, current_class FROM allowed_students ORDER BY admission_number'),
+      query('SELECT teacher_id, name FROM allowed_teachers ORDER BY teacher_id'),
+      query(`SELECT s.admission_number, s.name AS student_name, r.class_name, r.term, r.subject, r.score
              FROM results r JOIN allowed_students s ON s.id = r.student_id
              ORDER BY s.admission_number, r.term, r.created_at`),
-      query('SELECT heading, body, created_at FROM school_news ORDER BY created_at'),
+      query('SELECT heading, body FROM school_news ORDER BY created_at'),
       query('SELECT vacation_date, results_release_date, resumption_date, promotion_year FROM school_calendar WHERE id = TRUE'),
-      query(`SELECT a.event, a.metadata, a.created_at, u.username, u.display_name, u.role
+      query(`SELECT a.event, a.metadata, a.created_at AS event_time, u.username, u.display_name, u.role
              FROM activity_logs a LEFT JOIN users u ON u.id = a.user_id
              ORDER BY a.created_at`)
     ]);
-    const sections: Array<[string, string[], Array<Record<string, unknown>>]> = [
-      ['Students', ['admission_number', 'name', 'current_class', 'active', 'created_at'], students.rows],
-      ['Teachers', ['teacher_id', 'name', 'active', 'created_at'], teachers.rows],
-      ['Results', ['admission_number', 'student_name', 'class_name', 'term', 'subject', 'score', 'created_at'], results.rows],
-      ['School news', ['heading', 'body', 'created_at'], news.rows],
-      ['School calendar', ['vacation_date', 'results_release_date', 'resumption_date', 'promotion_year'], calendar.rows],
-      ['Activity log', ['event', 'metadata', 'created_at', 'username', 'display_name', 'role'], activity.rows]
+    const sections = [
+      { title: 'Students', headers: ['admission_number', 'name', 'current_class'], rows: students.rows },
+      { title: 'Teachers', headers: ['teacher_id', 'name'], rows: teachers.rows },
+      { title: 'Results', headers: ['admission_number', 'student_name', 'class_name', 'term', 'subject', 'score'], rows: results.rows },
+      { title: 'School news', headers: ['heading', 'body'], rows: news.rows },
+      { title: 'School calendar', headers: ['vacation_date', 'results_release_date', 'resumption_date', 'promotion_year'], rows: calendar.rows },
+      { title: 'Activity log', headers: ['event', 'metadata', 'event_time', 'username', 'display_name', 'role'], rows: activity.rows }
     ];
-    const lines = [
-      `Exported at: ${new Date().toISOString()}`,
-      'This data backup excludes passwords, password hashes, tokens, and login credentials.',
-      '',
-      ...sections.flatMap(([title, headers, rows]) => [`${title} (${rows.length})`, ...exportLines(headers, rows), ''])
-    ];
-    res.set('Cache-Control', 'no-store').attachment('school-portal-backup.pdf').type('application/pdf').send(createTextPdf('School Portal Data Backup', lines));
+    res.set('Cache-Control', 'no-store').attachment('school-portal-backup.pdf').type('application/pdf').send(createTablePdf('School Portal Data Backup', sections));
   } catch (error) { next(error); }
 });
 
