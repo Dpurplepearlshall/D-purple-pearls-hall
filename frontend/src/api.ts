@@ -46,6 +46,16 @@ export const api = {
   deleteTeacher: (id: string) => request<{ message: string }>(`/owner/teachers/${id}`, { method: 'DELETE' }),
   activity: () => request<{ activity: Activity[] }>('/owner/activity'),
   publicHome: () => request<PublicHome>('/public/home'),
+  sendInquiry: (data: { name: string; email: string; subject: string; message: string }) =>
+    request<{ message: string }>('/public/inquiries', { method: 'POST', body: JSON.stringify(data) }),
+  sitePages: () => request<{ pages: SitePage[] }>('/owner/site-pages'),
+  saveSitePage: (key: string, page: Pick<SitePage, 'title' | 'intro' | 'body'>) =>
+    request<{ page: SitePage }>(`/owner/site-pages/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(page) }),
+  academicSource: () => request<{ url: string | null }>('/owner/academic-source'),
+  saveAcademicSource: (url: string | null) =>
+    request<{ url: string | null }>('/owner/academic-source', { method: 'PUT', body: JSON.stringify({ url }) }),
+  inquiries: () => request<{ inquiries: SchoolInquiry[] }>('/owner/inquiries'),
+  deleteInquiry: (id: string) => request<{ message: string }>(`/owner/inquiries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   news: () => request<{ news: NewsPost[] }>('/owner/news'),
   addNews: (heading: string, body: string) =>
     request<{ news: NewsPost }>('/owner/news', { method: 'POST', body: JSON.stringify({ heading, body }) }),
@@ -73,4 +83,7 @@ export type StudentResultDetails = {
 };
 export type NewsPost = { id: string; heading: string; body: string; created_at: string };
 export type SchoolCalendar = { vacation_date: string | null; results_release_date: string | null; resumption_date: string | null };
-export type PublicHome = { news: NewsPost[]; calendar: SchoolCalendar };
+export type SchoolSitePage = 'home' | 'about' | 'academics' | 'islamic-education' | 'admissions' | 'calendar' | 'fees' | 'school-life' | 'contact';
+export type SitePage = { page_key: SchoolSitePage; title: string; intro: string; body: string; updated_at?: string };
+export type SchoolInquiry = { id: string; name: string; email: string; subject: string; message: string; created_at: string };
+export type PublicHome = { pages: SitePage[]; news: NewsPost[]; calendar: SchoolCalendar };

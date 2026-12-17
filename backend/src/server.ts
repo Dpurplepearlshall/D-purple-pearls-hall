@@ -5,7 +5,7 @@ import { config } from './config.js';
 import { pool, query } from './db.js';
 import { authenticate, comparePassword, hashPassword, issueToken, requireRole } from './auth.js';
 import { errorHandler, notFound } from './middleware.js';
-import { changePasswordSchema, loginSchema, newsSchema, registrationSchema, resultSchema, schoolCalendarSchema, selfServicePasswordResetSchema, studentSchema, teacherRegistrationSchema, teacherSchema } from './validation.js';
+import { academicSourceSchema, changePasswordSchema, loginSchema, newsSchema, registrationSchema, resultSchema, schoolCalendarSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema, teacherRegistrationSchema, teacherSchema } from './validation.js';
 import { createTablePdf } from './pdf.js';
 
 const app = express();
@@ -82,11 +82,92 @@ app.get('/api/health', async (_req, res, next) => {
 
 app.get('/api/public/home', async (_req, res, next) => {
   try {
-    const [news, calendar] = await Promise.all([
+    const [pages, news, calendar] = await Promise.all([
+      query('SELECT page_key, title, intro, body FROM school_site_pages ORDER BY CASE page_key WHEN \'home\' THEN 0 WHEN \'about\' THEN 1 WHEN \'academics\' THEN 2 WHEN \'islamic-education\' THEN 3 WHEN \'admissions\' THEN 4 WHEN \'calendar\' THEN 5 WHEN \'fees\' THEN 6 WHEN \'school-life\' THEN 7 ELSE 8 END'),
       query('SELECT id, heading, body, created_at FROM school_news ORDER BY created_at DESC LIMIT 50'),
       query('SELECT vacation_date, results_release_date, resumption_date FROM school_calendar WHERE id = TRUE')
     ]);
-    res.json({ news: news.rows, calendar: calendar.rows[0] });
+    res.json({ pages: pages.rows, news: news.rows, calendar: calendar.rows[0] });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/public/inquiries', async (req, res, next) => {
+  try {
+    const input = schoolInquirySchema.parse(req.body);
+    await query(
+      'INSERT INTO school_inquiries (name, email, subject, message) VALUES ($1, $2, $3, $4)',
+      [input.name, input.email, input.subject, input.message]
+    );
+    res.status(201).json({ message: 'Your message has been sent to the school. Thank you for contacting us.' });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/owner/site-pages', authenticate, requireRole('owner'), async (_req, res, next) => {
+  try {
+    const pages = await query('SELECT page_key, title, intro, body, updated_at FROM school_site_pages ORDER BY page_key');
+    res.json({ pages: pages.rows });
+  } catch (error) { next(error); }
+});
+
+app.put('/api/owner/site-pages/:key', authenticate, requireRole('owner'), async (req, res, next) => {
+  try {
+    const pageKey = schoolSitePageKeySchema.parse(req.params.key);
+    const input = schoolSitePageSchema.parse(req.body);
+    const result = await query(
+      `UPDATE school_site_pages SET title = $1, intro = $2, body = $3, updated_at = NOW()
+       WHERE page_key = $4 RETURNING page_key, title, intro, body, updated_at`,
+      [input.title, input.intro, input.body, pageKey]
+    );
+    if (!result.rowCount) {
+      res.status(404).json({ error: 'School website page not found. Run the latest database migration.' });
+      return;
+    }
+    await logActivity(req.user!.id, 'school_page_updated', { pageKey });
+    res.json({ page: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/owner/academic-source', authenticate, requireRole('owner'), async (_req, res, next) => {
+  try {
+    const result = await query('SELECT academic_source_url FROM school_site_settings WHERE id = TRUE');
+    res.json({ url: result.rows[0]?.academic_source_url ?? null });
+  } catch (error) { next(error); }
+});
+
+app.put('/api/owner/academic-source', authenticate, requireRole('owner'), async (req, res, next) => {
+  try {
+    const input = academicSourceSchema.parse(req.body);
+    const result = await query(
+      `UPDATE school_site_settings SET academic_source_url = $1, updated_at = NOW()
+       WHERE id = TRUE RETURNING academic_source_url`,
+      [input.url]
+    );
+    if (!result.rowCount) {
+      res.status(500).json({ error: 'School settings are missing. Run the latest database migration.' });
+      return;
+    }
+    await logActivity(req.user!.id, 'academic_source_updated');
+    res.json({ url: result.rows[0].academic_source_url });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/owner/inquiries', authenticate, requireRole('owner'), async (_req, res, next) => {
+  try {
+    const result = await query(
+      'SELECT id, name, email, subject, message, created_at FROM school_inquiries ORDER BY created_at DESC LIMIT 200'
+    );
+    res.json({ inquiries: result.rows });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/owner/inquiries/:id', authenticate, requireRole('owner'), async (req, res, next) => {
+  try {
+    const result = await query('DELETE FROM school_inquiries WHERE id = $1 RETURNING id', [req.params.id]);
+    if (!result.rowCount) {
+      res.status(404).json({ error: 'Contact message not found.' });
+      return;
+    }
+    res.json({ message: 'Contact message removed.' });
   } catch (error) { next(error); }
 });
 

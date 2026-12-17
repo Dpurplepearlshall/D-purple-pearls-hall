@@ -58,3 +58,24 @@ export const schoolCalendarSchema = z.object({
   resultsReleaseDate: z.string().date().nullable(),
   resumptionDate: z.string().date().nullable()
 });
+
+export const schoolSitePageKeySchema = z.enum([
+  'home', 'about', 'academics', 'islamic-education', 'admissions', 'calendar', 'fees', 'school-life', 'contact'
+]);
+
+export const schoolSitePageSchema = z.object({
+  title: z.string().trim().min(2).max(120),
+  intro: z.string().trim().max(500),
+  body: z.string().trim().max(12000)
+});
+
+export const academicSourceSchema = z.object({
+  url: z.string().trim().url().max(2048).refine((value) => value.startsWith('https://'), 'The source document must use a secure HTTPS link.').nullable()
+});
+
+export const schoolInquirySchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(254),
+  subject: z.string().trim().min(3).max(160),
+  message: z.string().trim().min(10).max(5000)
+});

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type Activity, type NewsPost, type PublicHome, type Result, type SchoolCalendar, type Student, type StudentResultDetails, type Teacher, type TermSummary, type User } from './api';
+import { api, type Activity, type NewsPost, type PublicHome, type Result, type SchoolCalendar, type SchoolInquiry, type SchoolSitePage, type SitePage, type Student, type StudentResultDetails, type Teacher, type TermSummary, type User } from './api';
 
 type Notice = { type: 'error' | 'success'; text: string } | null;
 type InstallPromptEvent = Event & {
@@ -8,6 +8,29 @@ type InstallPromptEvent = Event & {
 };
 const date = (value: string) => new Date(value).toLocaleString();
 const schoolClasses = ['Nursery 1', 'Nursery 2', 'Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6', 'JSS 1', 'JSS 2', 'JSS 3', 'SS 1', 'SS 2', 'SS 3', 'Graduated'];
+const publicSections: { key: SchoolSitePage; label: string }[] = [
+  { key: 'home', label: 'Home' },
+  { key: 'about', label: 'About Us' },
+  { key: 'academics', label: 'Academics' },
+  { key: 'islamic-education', label: 'Islamic Education' },
+  { key: 'admissions', label: 'Admissions' },
+  { key: 'calendar', label: 'Calendar' },
+  { key: 'fees', label: 'Fees & Payments' },
+  { key: 'school-life', label: 'School Life' },
+  { key: 'contact', label: 'Contact Us' }
+];
+type OwnerTab = 'students' | 'teachers' | 'activity' | 'news' | 'calendar' | 'website' | 'inquiries' | 'password' | 'data';
+const ownerTabs: { key: OwnerTab; label: string }[] = [
+  { key: 'students', label: 'Students' },
+  { key: 'teachers', label: 'Teachers' },
+  { key: 'activity', label: 'Activity log' },
+  { key: 'news', label: 'School news' },
+  { key: 'calendar', label: 'School calendar' },
+  { key: 'website', label: 'Public website' },
+  { key: 'inquiries', label: 'Contact inbox' },
+  { key: 'password', label: 'Password' },
+  { key: 'data', label: 'Records & backups' }
+];
 
 function InstallAppButton() {
   const [prompt, setPrompt] = useState<InstallPromptEvent | null>(null);
@@ -111,25 +134,86 @@ function Login({ onLogin, onBack, initialOwnerMode }: { onLogin: (user: User, to
 function NewsHome({ onLogin }: { onLogin: (ownerMode: boolean) => void }) {
   const [home, setHome] = useState<PublicHome | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { api.publicHome().then(setHome).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load school news.')); }, []);
+  const [activeSection, setActiveSection] = useState<SchoolSitePage>('home');
+  const [contact, setContact] = useState({ name: '', email: '', subject: '', message: '' });
+  const [contactNotice, setContactNotice] = useState<Notice>(null);
+  const [sending, setSending] = useState(false);
+  useEffect(() => { api.publicHome().then(setHome).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load school website content.')); }, []);
   const dateValue = (value: string | null | undefined) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString() : 'Not announced';
+  const page = home?.pages.find((item) => item.page_key === activeSection);
+  const switchSection = (section: SchoolSitePage) => {
+    setActiveSection(section);
+    setContactNotice(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const submitContact = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSending(true);
+    setContactNotice(null);
+    try {
+      const result = await api.sendInquiry(contact);
+      setContactNotice({ type: 'success', text: result.message });
+      setContact({ name: '', email: '', subject: '', message: '' });
+    } catch (submitError) {
+      setContactNotice({ type: 'error', text: submitError instanceof Error ? submitError.message : 'Unable to send your message.' });
+    } finally {
+      setSending(false);
+    }
+  };
   return <main className="news-page">
-    <header className="news-header"><div className="news-brand"><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>D-PURPLE PEARLS HALL</strong></div><nav><InstallAppButton /><button className="secondary" onClick={() => onLogin(false)}>Student / Teacher Login</button><button className="primary" onClick={() => onLogin(true)}>Owner Login</button></nav></header>
-    <section className="news-hero"><p className="eyebrow">SCHOOL ANNOUNCEMENTS</p><h1>News & Updates</h1><p>Important notices and dates from D Purple Pearls Hall.</p></section>
-    {home && <section className="calendar-strip">
-      <div><span>Vacation begins</span><strong>{dateValue(home.calendar?.vacation_date)}</strong></div>
-      <div><span>Results released</span><strong>{dateValue(home.calendar?.results_release_date)}</strong></div>
-      <div><span>School resumes</span><strong>{dateValue(home.calendar?.resumption_date)}</strong></div>
+    <header className="news-header"><button className="news-brand" onClick={() => switchSection('home')}><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>D-PURPLE PEARLS HALL</strong></button><nav><InstallAppButton /><button className="portal-entry" onClick={() => onLogin(false)}>Student & Staff Portal <span>Sign in / Register</span></button></nav></header>
+    <nav className="public-nav" aria-label="School website">
+      {publicSections.map((item) => <button key={item.key} className={activeSection === item.key ? 'active' : ''} onClick={() => switchSection(item.key)}>{item.label}</button>)}
+      <button className="owner-entry" onClick={() => onLogin(true)}>Owner</button>
+    </nav>
+    {error && <p className="notice error public-error">{error}</p>}
+    {page ? <section className={`public-hero public-hero-${activeSection}`}>
+      <img src="/school-logo.jpg" alt="" />
+      <p className="eyebrow">D-PURPLE PEARLS HALL</p>
+      <h1>{page.title}</h1>
+      <p>{page.intro}</p>
+      {activeSection === 'home' && <button className="primary public-cta" onClick={() => onLogin(false)}>Student & Staff Portal</button>}
+    </section> : <section className="public-hero"><p className="eyebrow">D-PURPLE PEARLS HALL</p><h1>School information</h1><p>School information will be published here soon.</p></section>}
+    {activeSection === 'calendar' && home?.calendar && <section className="calendar-strip public-calendar">
+      <div><span>Vacation begins</span><strong>{dateValue(home.calendar.vacation_date)}</strong></div>
+      <div><span>Results released</span><strong>{dateValue(home.calendar.results_release_date)}</strong></div>
+      <div><span>School resumes</span><strong>{dateValue(home.calendar.resumption_date)}</strong></div>
     </section>}
-    {error && <p className="notice error">{error}</p>}
-    <section className="news-grid">{home?.news.length ? home.news.map((item) => <article className="news-card" key={item.id}><time>{date(item.created_at)}</time><h2>{item.heading}</h2><p>{item.body}</p></article>) : <article className="news-card"><h2>Welcome</h2><p>School announcements will appear here when they are posted.</p></article>}</section>
-    <p className="promotion-note">Leading our young pearls to excellence.</p>
+    {page && <section className="public-content">
+      {page.body.trim() ? page.body.split(/\n\s*\n/).map((paragraph, index) => <p key={`${page.page_key}-${index}`}>{paragraph}</p>) : <p className="muted">More school information will be published here soon.</p>}
+      {activeSection === 'admissions' && <button className="primary public-cta" onClick={() => onLogin(false)}>Student / Staff Portal & admission status</button>}
+      {activeSection === 'academics' && <div className="public-action-card"><h2>Student academic records</h2><p>Personal results and student records are protected in the secure school portal.</p><button className="secondary" onClick={() => onLogin(false)}>Open secure student portal</button></div>}
+      {activeSection === 'fees' && <p className="fees-notice">This page is for general fee information only. Personal invoices, balances, receipts, and payment history are not shown on the public website.</p>}
+      {activeSection === 'contact' && <form className="contact-form" onSubmit={submitContact}>
+        <h2>Send a message to the school</h2>
+        {contactNotice && <div className={`notice ${contactNotice.type}`}>{contactNotice.text}</div>}
+        <Field label="Your name" value={contact.name} onChange={(value) => setContact({ ...contact, name: value })} />
+        <Field label="Email address" type="email" value={contact.email} onChange={(value) => setContact({ ...contact, email: value })} />
+        <Field label="Subject" value={contact.subject} onChange={(value) => setContact({ ...contact, subject: value })} />
+        <label><span>Message</span><textarea required minLength={10} maxLength={5000} rows={6} value={contact.message} onChange={(event) => setContact({ ...contact, message: event.target.value })} /></label>
+        <button className="primary" disabled={sending}>{sending ? 'Sending…' : 'Send message'}</button>
+      </form>}
+    </section>}
+    {activeSection === 'home' && <section className="public-announcements">
+      <div className="section-title"><p className="eyebrow">WHAT'S HAPPENING</p><h2>School announcements</h2></div>
+      <div className="news-grid">{home?.news.length ? home.news.map((item) => <article className="news-card" key={item.id}><time>{date(item.created_at)}</time><h2>{item.heading}</h2><p>{item.body}</p></article>) : <article className="news-card"><h2>Welcome</h2><p>New school announcements will appear here when posted.</p></article>}</div>
+      {home?.calendar && <section className="calendar-strip public-calendar">
+        <div><span>Vacation begins</span><strong>{dateValue(home.calendar.vacation_date)}</strong></div>
+        <div><span>Results released</span><strong>{dateValue(home.calendar.results_release_date)}</strong></div>
+        <div><span>School resumes</span><strong>{dateValue(home.calendar.resumption_date)}</strong></div>
+      </section>}
+    </section>}
+    <footer className="public-footer">
+      <img src="/school-logo.jpg" alt="D Purple Pearls Hall logo" />
+      <p>Leading our young pearls to excellence.</p>
+      <button onClick={() => onLogin(false)}>Student & Staff Portal</button>
+    </footer>
     <div className="book-float" aria-hidden="true" />
   </main>;
 }
 
 function OwnerPanel({ onLogout }: { onLogout: () => void }) {
-  const [tab, setTab] = useState<'students' | 'teachers' | 'activity' | 'news' | 'calendar' | 'password' | 'data'>('students');
+  const [tab, setTab] = useState<OwnerTab>('students');
   const [students, setStudents] = useState<Student[]>([]);
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [activity, setActivity] = useState<Activity[]>([]);
@@ -142,12 +226,20 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
   const [news, setNews] = useState<NewsPost[]>([]);
   const [newsForm, setNewsForm] = useState({ heading: '', body: '' });
   const [calendar, setCalendar] = useState<SchoolCalendar>({ vacation_date: '', results_release_date: '', resumption_date: '' });
+  const [sitePages, setSitePages] = useState<SitePage[]>([]);
+  const [sitePageKey, setSitePageKey] = useState<SchoolSitePage>('home');
+  const [sitePageForm, setSitePageForm] = useState({ title: '', intro: '', body: '' });
+  const [inquiries, setInquiries] = useState<SchoolInquiry[]>([]);
+  const [academicSourceUrl, setAcademicSourceUrl] = useState('');
   const load = async () => {
     try {
       if (tab === 'students') setStudents((await api.students()).students);
       if (tab === 'teachers') setTeachers((await api.teachers()).teachers);
       if (tab === 'activity') setActivity((await api.activity()).activity);
       if (tab === 'news') setNews((await api.news()).news);
+      if (tab === 'website') setSitePages((await api.sitePages()).pages);
+      if (tab === 'inquiries') setInquiries((await api.inquiries()).inquiries);
+      if (tab === 'data') setAcademicSourceUrl((await api.academicSource()).url ?? '');
       if (tab === 'calendar') {
         const savedCalendar = (await api.calendar()).calendar;
         setCalendar({
@@ -159,6 +251,10 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
     } catch (error) { setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to load data.' }); }
   };
   useEffect(() => { void load(); }, [tab]);
+  useEffect(() => {
+    const page = sitePages.find((item) => item.page_key === sitePageKey);
+    if (page) setSitePageForm({ title: page.title, intro: page.intro, body: page.body });
+  }, [sitePages, sitePageKey]);
   useEffect(() => {
     return () => {
       if (pdfPreview) URL.revokeObjectURL(pdfPreview.url);
@@ -196,6 +292,35 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
   const postNews = async (e: React.FormEvent) => { e.preventDefault(); try { const result = await api.addNews(newsForm.heading, newsForm.body); setNews([result.news, ...news]); setNewsForm({ heading: '', body: '' }); setNotice({ type: 'success', text: 'News posted and visible on the school home page.' }); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to post news.' }); } };
   const removeNews = async (id: string) => { try { await api.deleteNews(id); setNews(news.filter((item) => item.id !== id)); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to remove news.' }); } };
   const saveCalendar = async (e: React.FormEvent) => { e.preventDefault(); try { const result = await api.saveCalendar(calendar); setCalendar(result.calendar); setNotice({ type: 'success', text: 'School dates saved and published on the home page.' }); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to save school dates.' }); } };
+  const saveSitePage = async (event: React.FormEvent) => {
+    event.preventDefault();
+    try {
+      const { page } = await api.saveSitePage(sitePageKey, sitePageForm);
+      setSitePages((previous) => previous.map((item) => item.page_key === page.page_key ? page : item));
+      setNotice({ type: 'success', text: `${page.title} has been published on the public website.` });
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to save this school website page.' });
+    }
+  };
+  const saveSourceUrl = async (event: React.FormEvent) => {
+    event.preventDefault();
+    try {
+      const result = await api.saveAcademicSource(academicSourceUrl.trim() || null);
+      setAcademicSourceUrl(result.url ?? '');
+      setNotice({ type: 'success', text: result.url ? 'Academic source document link saved privately.' : 'Academic source document link removed.' });
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to save the academic source link.' });
+    }
+  };
+  const removeInquiry = async (id: string) => {
+    try {
+      await api.deleteInquiry(id);
+      setInquiries((previous) => previous.filter((item) => item.id !== id));
+      setNotice({ type: 'success', text: 'Contact message removed.' });
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to remove the contact message.' });
+    }
+  };
   if (selectedStudent) {
     return <PortalLayout title="Student record" onLogout={onLogout}>
       <button className="secondary back-button" onClick={() => setSelectedStudent(null)}>Back to students</button>
@@ -204,15 +329,42 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
     </PortalLayout>;
   }
   return <PortalLayout title="Owner console" onLogout={onLogout}>
-    <nav className="tabs">{(['students', 'teachers', 'activity', 'news', 'calendar', 'password', 'data'] as const).map((item) => <button className={tab === item ? 'active' : ''} onClick={() => { setTab(item); setTimeout(load, 0); }} key={item}>{item === 'students' ? 'Students' : item === 'teachers' ? 'Teachers' : item === 'activity' ? 'Activity log' : item === 'news' ? 'School news' : item === 'calendar' ? 'School calendar' : item === 'password' ? 'Password' : 'Data & backups'}</button>)}</nav>
+    <nav className="tabs">{ownerTabs.map((item) => <button className={tab === item.key ? 'active' : ''} onClick={() => setTab(item.key)} key={item.key}>{item.label}</button>)}</nav>
     {notice && <div className={`notice ${notice.type}`}>{notice.text}</div>}
     {tab === 'students' && <><section className="panel"><h2>Add student to whitelist</h2><form className="student-add-form" onSubmit={saveStudent}><Field label="Admission number" value={studentForm.id} onChange={(v) => setStudentForm({ ...studentForm, id: v })} /><Field label="Full name" value={studentForm.name} onChange={(v) => setStudentForm({ ...studentForm, name: v })} /><label><span>Class</span><select value={studentForm.currentClass} onChange={(e) => setStudentForm({ ...studentForm, currentClass: e.target.value })}>{schoolClasses.map((item) => <option key={item}>{item}</option>)}</select></label><button className="primary">Add to whitelist</button></form></section><section className="panel class-register"><h2>Student whitelist and class register</h2><p className="muted">Select an admission number to open its score history, including inactive students.</p>{schoolClasses.map((className) => { const group = students.filter((student) => student.current_class === className); return group.length ? <div key={className}><h3>{className}</h3><table className="result-table"><thead><tr><th>Admission number</th><th>Student name</th><th>Login status</th><th>Action</th></tr></thead><tbody>{group.map((student) => <tr key={student.id}><td><button className="text-link" onClick={async () => { try { setSelectedStudent(await api.studentResults(student.id)); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to load student results.' }); } }}>{student.admission_number}</button></td><td>{student.name}</td><td><span className={student.active ? 'status active-status' : 'status'}>{student.active ? 'Active' : 'Inactive'}</span></td><td>{student.active && <button className="danger" onClick={() => remove('student', student.id)}>Deactivate</button>}</td></tr>)}</tbody></table></div> : null; })}{students.length === 0 && <p className="muted">No students have been added yet.</p>}</section></>}
     {tab === 'teachers' && <section className="panel-grid"><div className="panel"><h2>Add teacher</h2><form onSubmit={saveTeacher}><Field label="Teacher ID" value={teacherForm.id} onChange={(v) => setTeacherForm({ ...teacherForm, id: v })} /><Field label="Full name" value={teacherForm.name} onChange={(v) => setTeacherForm({ ...teacherForm, name: v })} /><button className="primary">Add to whitelist</button></form></div><List title="Allowed teachers" empty="No teachers yet." rows={teachers.map((t) => ({ id: t.id, primary: t.teacher_id, secondary: t.name, active: t.active }))} onDelete={(id) => remove('teacher', id)} /></section>}
     {tab === 'activity' && <section className="panel"><h2>Recent sign-ins & result uploads</h2><button className="secondary refresh" onClick={load}>Refresh</button>{activity.length === 0 ? <p className="muted">No activity recorded yet.</p> : <div className="activity-list">{activity.map((item) => <div className="activity" key={item.id}><span className={`event-dot ${item.event === 'login' ? 'login' : 'upload'}`} /><div><strong>{item.event === 'login' ? 'Signed in' : 'Result uploaded'}</strong><p>{item.display_name ?? item.username ?? 'Deleted account'} · {item.role ?? 'unknown'}{item.event === 'result_uploaded' && ` · ${String(item.metadata.studentAdmissionNumber ?? '')} · ${String(item.metadata.className ?? '')} · ${String(item.metadata.term ?? '')}`}</p></div><time>{date(item.created_at)}</time></div>)}</div>}</section>}
     {tab === 'news' && <section className="panel-grid"><div className="panel"><h2>Post a school announcement</h2><p className="muted">New posts become visible on the public school home page immediately.</p><form onSubmit={postNews}><Field label="Heading" value={newsForm.heading} onChange={(v) => setNewsForm({ ...newsForm, heading: v })} /><label><span>Announcement</span><textarea required rows={8} maxLength={10000} value={newsForm.body} onChange={(e) => setNewsForm({ ...newsForm, body: e.target.value })} /></label><button className="primary">Post news</button></form></div><section className="panel"><h2>Published news</h2>{news.length ? news.map((item) => <article className="owner-news-item" key={item.id}><time>{date(item.created_at)}</time><h3>{item.heading}</h3><p>{item.body}</p><button className="danger" onClick={() => removeNews(item.id)}>Remove</button></article>) : <p className="muted">No news has been posted.</p>}</section></section>}
     {tab === 'calendar' && <section className="panel narrow"><h2>School calendar dates</h2><p className="muted">Set or update dates shown on the school home page. Dates are optional until confirmed.</p><form onSubmit={saveCalendar}><DateField label="Vacation begins" value={calendar.vacation_date ?? ''} onChange={(value) => setCalendar({ ...calendar, vacation_date: value || null })} /><DateField label="Results released" value={calendar.results_release_date ?? ''} onChange={(value) => setCalendar({ ...calendar, results_release_date: value || null })} /><DateField label="School resumes" value={calendar.resumption_date ?? ''} onChange={(value) => setCalendar({ ...calendar, resumption_date: value || null })} /><button className="primary">Save calendar</button></form><p className="muted">Class advancement runs automatically on the first portal request from September onward, once per year: Nursery 1–2, Primary 1–6, JSS 1–3, then SS 1–3. Graduated students keep their records.</p></section>}
+    {tab === 'website' && <section className="panel website-editor">
+      <h2>Edit public school website</h2>
+      <p className="muted">Changes publish immediately to the selected public page. Only add school details that have been confirmed.</p>
+      <label><span>Page to edit</span><select value={sitePageKey} onChange={(event) => setSitePageKey(event.target.value as SchoolSitePage)}>{publicSections.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
+      <form onSubmit={saveSitePage}>
+        <Field label="Page title" value={sitePageForm.title} onChange={(value) => setSitePageForm({ ...sitePageForm, title: value })} />
+        <label><span>Introduction</span><textarea required maxLength={500} rows={3} value={sitePageForm.intro} onChange={(event) => setSitePageForm({ ...sitePageForm, intro: event.target.value })} /></label>
+        <label><span>Page content</span><textarea maxLength={12000} rows={12} value={sitePageForm.body} onChange={(event) => setSitePageForm({ ...sitePageForm, body: event.target.value })} placeholder="Separate paragraphs with a blank line." /></label>
+        <button className="primary">Publish page</button>
+      </form>
+    </section>}
+    {tab === 'inquiries' && <section className="panel">
+      <h2>Contact inbox</h2>
+      <button className="secondary refresh" onClick={() => void load()}>Refresh</button>
+      {inquiries.length === 0 ? <p className="muted">No contact messages yet.</p> : <div className="inquiry-list">{inquiries.map((item) => <article className="inquiry-card" key={item.id}>
+        <div className="inquiry-heading"><div><h3>{item.subject}</h3><p><strong>{item.name}</strong> · <a href={`mailto:${encodeURIComponent(item.email)}`}>{item.email}</a></p></div><time>{date(item.created_at)}</time></div>
+        <p className="inquiry-message">{item.message}</p>
+        <button className="danger" onClick={() => void removeInquiry(item.id)}>Delete message</button>
+      </article>)}</div>}
+    </section>}
     {tab === 'password' && <section className="panel narrow"><h2>Change owner password</h2><p className="muted">You will need your current password. Use at least 8 characters.</p><form onSubmit={changePassword}><Field label="Current password" type="password" value={passwordForm.current} onChange={(v) => setPasswordForm({ ...passwordForm, current: v })} /><Field label="New password" type="password" value={passwordForm.next} onChange={(v) => setPasswordForm({ ...passwordForm, next: v })} /><Field label="Confirm new password" type="password" value={passwordForm.confirm} onChange={(v) => setPasswordForm({ ...passwordForm, confirm: v })} /><button className="primary">Change password</button></form></section>}
-    {tab === 'data' && <section className="panel"><h2>School data exports & backups</h2><p className="muted">Preview and download student, teacher, result, and activity reports as PDFs, or a complete PDF data backup. Backups include school records, scores, news, calendar, and activity, but intentionally exclude passwords and login credentials. Store downloaded files securely.</p><div className="export-grid"><button className="secondary" onClick={() => void previewExport('students')}>View student list (PDF)</button><button className="secondary" onClick={() => void previewExport('teachers')}>View teacher list (PDF)</button><button className="secondary" onClick={() => void previewExport('results')}>View results (PDF)</button><button className="secondary" onClick={() => void previewExport('activity')}>View activity log (PDF)</button><button className="primary" onClick={() => void previewExport('backup')}>View data backup (PDF)</button></div></section>}
+    {tab === 'data' && <><section className="panel records-source">
+      <h2>Academic source document</h2>
+      <p className="muted">Student results remain stored in this portal's secure database. Save an optional HTTPS link to the school’s source or backup document for the owner’s reference; it is not shown publicly.</p>
+      <form onSubmit={saveSourceUrl}>
+        <label><span>Source document URL</span><input type="url" inputMode="url" placeholder="https://…" value={academicSourceUrl} onChange={(event) => setAcademicSourceUrl(event.target.value)} /></label>
+        <div className="source-actions"><button className="primary">Save source link</button><button type="button" className="secondary" onClick={() => setAcademicSourceUrl('')}>Clear field</button>{academicSourceUrl && <a href={academicSourceUrl} target="_blank" rel="noreferrer">Open source document</a>}</div>
+      </form>
+    </section><section className="panel"><h2>School data exports & backups</h2><p className="muted">Preview and download student, teacher, result, and activity reports as PDFs, or a complete PDF data backup. Backups include school records, scores, news, calendar, and activity, but intentionally exclude passwords and login credentials. Store downloaded files securely.</p><div className="export-grid"><button className="secondary" onClick={() => void previewExport('students')}>View student list (PDF)</button><button className="secondary" onClick={() => void previewExport('teachers')}>View teacher list (PDF)</button><button className="secondary" onClick={() => void previewExport('results')}>View results (PDF)</button><button className="secondary" onClick={() => void previewExport('activity')}>View activity log (PDF)</button><button className="primary" onClick={() => void previewExport('backup')}>View data backup (PDF)</button></div></section></>}
     {pdfPreview && <PdfPreview preview={pdfPreview} onClose={() => setPdfPreview(null)} />}
   </PortalLayout>;
 }

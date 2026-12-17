@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashPassword, comparePassword } from './auth.js';
-import { resultSchema, selfServicePasswordResetSchema, studentSchema } from './validation.js';
+import { academicSourceSchema, resultSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema } from './validation.js';
 
 describe('password security', () => {
   it('hashes and verifies passwords without storing plaintext', async () => {
@@ -57,6 +57,44 @@ describe('password security', () => {
     it('accepts Nursery 1 and Nursery 2 for student records', () => {
       expect(studentSchema.parse({ admissionNumber: 'N-001', name: 'Pearl Student', currentClass: 'Nursery 1' }).currentClass).toBe('Nursery 1');
       expect(studentSchema.parse({ admissionNumber: 'N-002', name: 'Pearl Student', currentClass: 'Nursery 2' }).currentClass).toBe('Nursery 2');
+    });
+  });
+
+  describe('public school website validation', () => {
+    it('accepts only known public page keys and bounded editable content', () => {
+      expect(schoolSitePageKeySchema.safeParse('islamic-education').success).toBe(true);
+      expect(schoolSitePageKeySchema.safeParse('private-records').success).toBe(false);
+      expect(schoolSitePageSchema.safeParse({
+        title: 'About the school',
+        intro: 'A short introduction.',
+        body: 'School information.'
+      }).success).toBe(true);
+      expect(schoolSitePageSchema.safeParse({
+        title: 'A',
+        intro: '',
+        body: ''
+      }).success).toBe(false);
+    });
+
+    it('requires HTTPS for an optional academic source URL', () => {
+      expect(academicSourceSchema.safeParse({ url: 'https://example.com/records' }).success).toBe(true);
+      expect(academicSourceSchema.safeParse({ url: 'http://example.com/records' }).success).toBe(false);
+      expect(academicSourceSchema.safeParse({ url: null }).success).toBe(true);
+    });
+
+    it('validates contact messages before they enter the owner inbox', () => {
+      expect(schoolInquirySchema.safeParse({
+        name: 'Amina Example',
+        email: 'amina@example.com',
+        subject: 'Admission question',
+        message: 'Please share the admission requirements.'
+      }).success).toBe(true);
+      expect(schoolInquirySchema.safeParse({
+        name: 'Amina Example',
+        email: 'not-an-email',
+        subject: 'Question',
+        message: 'Short'
+      }).success).toBe(false);
     });
   });
 });

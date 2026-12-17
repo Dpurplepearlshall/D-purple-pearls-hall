@@ -1,4 +1,4 @@
-const CACHE_NAME = 'd-purple-pearls-hall-v1';
+const CACHE_NAME = 'd-purple-pearls-hall-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/school-logo.jpg', '/pwa-icon-192.png', '/pwa-icon-512.png'];
 
 self.addEventListener('install', (event) => {
