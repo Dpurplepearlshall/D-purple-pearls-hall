@@ -2,15 +2,16 @@ databases:
   - name: d-purple-pearls-hall-db
     databaseName: d_purple_pearls
     user: d_purple_pearls
+    plan: free
 
 services:
   - type: web
     name: d-purple-pearls-hall-api
     runtime: node
+    plan: free
     rootDir: backend
     buildCommand: npm install && npm run build
-    preDeployCommand: npm run migrate && npm run seed
-    startCommand: npm start
+    startCommand: npm run migrate && npm run seed && npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
@@ -20,16 +21,16 @@ services:
           name: d-purple-pearls-hall-db
           property: connectionString
       - key: JWT_SECRET
-        sync: false
+        generateValue: true
       - key: OWNER_USERNAME
         value: Umm Raaidah
       - key: OWNER_PASSWORD
         sync: false
       - key: FRONTEND_URL
-        value: https://d-purple-pearls-hall.onrender.com
+        value: https://d-purple-pearls-hall-1.onrender.com
 
   - type: web
-    name: d-purple-pearls-hall
+    name: D-purple-pearls-hall-1
     runtime: static
     rootDir: frontend
     buildCommand: npm install && npm run build
