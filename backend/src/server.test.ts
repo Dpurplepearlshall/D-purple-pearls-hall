@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashPassword, comparePassword } from './auth.js';
-import { academicSourceSchema, resultSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema } from './validation.js';
+import { academicSourceSchema, decodeGalleryImage, galleryCaptionSchema, galleryPhotoSchema, resultSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema } from './validation.js';
 
 describe('password security', () => {
   it('hashes and verifies passwords without storing plaintext', async () => {
@@ -63,6 +63,7 @@ describe('password security', () => {
   describe('public school website validation', () => {
     it('accepts only known public page keys and bounded editable content', () => {
       expect(schoolSitePageKeySchema.safeParse('islamic-education').success).toBe(true);
+      expect(schoolSitePageKeySchema.safeParse('gallery').success).toBe(true);
       expect(schoolSitePageKeySchema.safeParse('private-records').success).toBe(false);
       expect(schoolSitePageSchema.safeParse({
         title: 'About the school',
@@ -74,6 +75,32 @@ describe('password security', () => {
         intro: '',
         body: ''
       }).success).toBe(false);
+    });
+
+    describe('school gallery validation', () => {
+      it('accepts named image uploads using supported image formats', () => {
+        expect(galleryPhotoSchema.safeParse({
+          caption: 'Sports day',
+          mimeType: 'image/jpeg',
+          imageData: '/9j/4AAQSkZJRg=='
+        }).success).toBe(true);
+        expect(galleryPhotoSchema.safeParse({
+          caption: 'Sports day',
+          mimeType: 'text/html',
+          imageData: 'PGh0bWw+'
+        }).success).toBe(false);
+      });
+
+      it('validates gallery captions', () => {
+        expect(galleryCaptionSchema.safeParse({ caption: 'School assembly' }).success).toBe(true);
+        expect(galleryCaptionSchema.safeParse({ caption: 'x' }).success).toBe(false);
+      });
+
+      it('checks image bytes against their declared type and size limit', () => {
+        expect(decodeGalleryImage('image/jpeg', '/9j/4AAQSkZJRg==')).not.toBeNull();
+        expect(decodeGalleryImage('image/png', '/9j/4AAQSkZJRg==')).toBeNull();
+        expect(decodeGalleryImage('image/jpeg', Buffer.alloc(1_000_001, 0xff).toString('base64'))).toBeNull();
+      });
     });
 
     it('requires HTTPS for an optional academic source URL', () => {

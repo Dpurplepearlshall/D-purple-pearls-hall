@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type Activity, type NewsPost, type PublicHome, type Result, type SchoolCalendar, type SchoolInquiry, type SchoolSitePage, type SitePage, type Student, type StudentResultDetails, type Teacher, type TermSummary, type User } from './api';
+import { api, type Activity, type GalleryPhoto, type NewsPost, type PublicHome, type Result, type SchoolCalendar, type SchoolInquiry, type SchoolSitePage, type SitePage, type Student, type StudentResultDetails, type Teacher, type TermSummary, type User } from './api';
 
 type Notice = { type: 'error' | 'success'; text: string } | null;
 type InstallPromptEvent = Event & {
@@ -14,6 +14,7 @@ const publicSections: { key: SchoolSitePage; label: string }[] = [
   { key: 'academics', label: 'Academics' },
   { key: 'admissions', label: 'Admissions' },
   { key: 'calendar', label: 'News & Calendar' },
+  { key: 'gallery', label: 'Gallery' },
   { key: 'contact', label: 'Contact Us' }
 ];
 const editableWebsiteSections: { key: SchoolSitePage; label: string }[] = [
@@ -22,13 +23,14 @@ const editableWebsiteSections: { key: SchoolSitePage; label: string }[] = [
   { key: 'fees', label: 'Fees & Payments' },
   { key: 'school-life', label: 'School Life' }
 ];
-type OwnerTab = 'students' | 'teachers' | 'activity' | 'news' | 'calendar' | 'website' | 'inquiries' | 'password' | 'data';
+type OwnerTab = 'students' | 'teachers' | 'activity' | 'news' | 'calendar' | 'gallery' | 'website' | 'inquiries' | 'password' | 'data';
 const ownerTabs: { key: OwnerTab; label: string }[] = [
   { key: 'students', label: 'Students' },
   { key: 'teachers', label: 'Teachers' },
   { key: 'activity', label: 'Activity log' },
   { key: 'news', label: 'School news' },
   { key: 'calendar', label: 'School calendar' },
+  { key: 'gallery', label: 'Gallery' },
   { key: 'website', label: 'Public website' },
   { key: 'inquiries', label: 'Contact inbox' },
   { key: 'password', label: 'Password' },
@@ -201,6 +203,12 @@ function NewsHome({ onLogin }: { onLogin: (ownerMode: boolean) => void }) {
       </>}
       {activeSection === 'calendar' && !page.body.trim() && (home?.news.length ?? 0) === 0 && announcedDates.length === 0 &&
         <p>There are no school announcements or confirmed calendar dates to display.</p>}
+      {activeSection === 'gallery' && <div className="gallery-grid">
+        {home?.gallery.length ? home.gallery.map((photo) => <figure className="gallery-card" key={photo.id}>
+          <img src={api.galleryImageUrl(photo.id)} alt={photo.caption} loading="lazy" />
+          <figcaption>{photo.caption}</figcaption>
+        </figure>) : <p className="muted">School photos will appear here when the school adds them.</p>}
+      </div>}
       {activeSection === 'admissions' && <>
         <p>For current admission requirements, application dates, and fees, send an enquiry to the school.</p>
         <button className="primary public-cta" onClick={() => switchSection('contact')}>Contact admissions</button>
@@ -219,6 +227,16 @@ function NewsHome({ onLogin }: { onLogin: (ownerMode: boolean) => void }) {
     {(activeSection === 'home' || activeSection === 'calendar') && (home?.news.length ?? 0) > 0 && <section className="public-announcements">
       <div className="section-title"><p className="eyebrow">WHAT'S HAPPENING</p><h2>School announcements</h2></div>
       <div className="news-grid">{home?.news.map((item) => <article className="news-card" key={item.id}><time>{date(item.created_at)}</time><h2>{item.heading}</h2><p>{item.body}</p></article>)}</div>
+    </section>}
+    {activeSection === 'home' && <section className="home-gallery">
+      <div className="section-title"><p className="eyebrow">SCHOOL PHOTOS</p><h2>Gallery</h2></div>
+      {home?.gallery.length ? <div className="gallery-grid">
+        {home.gallery.slice(0, 3).map((photo) => <figure className="gallery-card" key={photo.id}>
+          <img src={api.galleryImageUrl(photo.id)} alt={photo.caption} loading="lazy" />
+          <figcaption>{photo.caption}</figcaption>
+        </figure>)}
+      </div> : <p className="gallery-empty">School photos will appear here when the school adds them.</p>}
+      <button className="secondary gallery-link" onClick={() => switchSection('gallery')}>View Gallery</button>
     </section>}
     <footer className="public-footer">
       <img src="/school-logo.jpg" alt="D Purple Pearls Hall logo" />
@@ -247,12 +265,19 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
   const [sitePageForm, setSitePageForm] = useState({ title: '', intro: '', body: '' });
   const [inquiries, setInquiries] = useState<SchoolInquiry[]>([]);
   const [academicSourceUrl, setAcademicSourceUrl] = useState('');
+  const [gallery, setGallery] = useState<GalleryPhoto[]>([]);
+  const [galleryFile, setGalleryFile] = useState<File | null>(null);
+  const [galleryCaption, setGalleryCaption] = useState('');
+  const [editingPhoto, setEditingPhoto] = useState<string | null>(null);
+  const [editingCaption, setEditingCaption] = useState('');
+  const [savingPhoto, setSavingPhoto] = useState(false);
   const load = async () => {
     try {
       if (tab === 'students') setStudents((await api.students()).students);
       if (tab === 'teachers') setTeachers((await api.teachers()).teachers);
       if (tab === 'activity') setActivity((await api.activity()).activity);
       if (tab === 'news') setNews((await api.news()).news);
+      if (tab === 'gallery') setGallery((await api.gallery()).gallery);
       if (tab === 'website') setSitePages((await api.sitePages()).pages);
       if (tab === 'inquiries') setInquiries((await api.inquiries()).inquiries);
       if (tab === 'data') setAcademicSourceUrl((await api.academicSource()).url ?? '');
@@ -307,6 +332,53 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
   };
   const postNews = async (e: React.FormEvent) => { e.preventDefault(); try { const result = await api.addNews(newsForm.heading, newsForm.body); setNews([result.news, ...news]); setNewsForm({ heading: '', body: '' }); setNotice({ type: 'success', text: 'News posted and visible on the school home page.' }); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to post news.' }); } };
   const removeNews = async (id: string) => { try { await api.deleteNews(id); setNews(news.filter((item) => item.id !== id)); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to remove news.' }); } };
+  const addGalleryPhoto = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!galleryFile) { setNotice({ type: 'error', text: 'Choose a photo to upload.' }); return; }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(galleryFile.type) || galleryFile.size > 1_000_000) {
+      setNotice({ type: 'error', text: 'Choose a JPEG, PNG, or WebP photo smaller than 1 MB.' });
+      return;
+    }
+    setSavingPhoto(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Unable to read the selected photo.'));
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Unable to read the selected photo.'));
+        reader.readAsDataURL(galleryFile);
+      });
+      const imageData = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      const result = await api.addGalleryPhoto(galleryCaption, galleryFile.type, imageData);
+      setGallery((previous) => [result.photo, ...previous]);
+      setGalleryCaption('');
+      setGalleryFile(null);
+      form.reset();
+      setNotice({ type: 'success', text: 'Photo added to the public gallery.' });
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to add this photo.' });
+    } finally { setSavingPhoto(false); }
+  };
+  const saveGalleryCaption = async (photo: GalleryPhoto) => {
+    try {
+      const result = await api.updateGalleryPhoto(photo.id, editingCaption);
+      setGallery((previous) => previous.map((item) => item.id === photo.id ? result.photo : item));
+      setEditingPhoto(null);
+      setNotice({ type: 'success', text: 'Gallery photo name updated.' });
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to update photo name.' });
+    }
+  };
+  const removeGalleryPhoto = async (id: string) => {
+    if (!confirm('Remove this photo from the public gallery?')) return;
+    try {
+      await api.deleteGalleryPhoto(id);
+      setGallery((previous) => previous.filter((photo) => photo.id !== id));
+      setNotice({ type: 'success', text: 'Photo removed from the gallery.' });
+    } catch (error) {
+      setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Unable to remove this photo.' });
+    }
+  };
   const saveCalendar = async (e: React.FormEvent) => { e.preventDefault(); try { const result = await api.saveCalendar(calendar); setCalendar(result.calendar); setNotice({ type: 'success', text: 'School dates saved and published on the home page.' }); } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to save school dates.' }); } };
   const saveSitePage = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -352,6 +424,27 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
     {tab === 'activity' && <section className="panel"><h2>Recent sign-ins & result uploads</h2><button className="secondary refresh" onClick={load}>Refresh</button>{activity.length === 0 ? <p className="muted">No activity recorded yet.</p> : <div className="activity-list">{activity.map((item) => <div className="activity" key={item.id}><span className={`event-dot ${item.event === 'login' ? 'login' : 'upload'}`} /><div><strong>{item.event === 'login' ? 'Signed in' : 'Result uploaded'}</strong><p>{item.display_name ?? item.username ?? 'Deleted account'} · {item.role ?? 'unknown'}{item.event === 'result_uploaded' && ` · ${String(item.metadata.studentAdmissionNumber ?? '')} · ${String(item.metadata.className ?? '')} · ${String(item.metadata.term ?? '')}`}</p></div><time>{date(item.created_at)}</time></div>)}</div>}</section>}
     {tab === 'news' && <section className="panel-grid"><div className="panel"><h2>Post a school announcement</h2><p className="muted">New posts become visible on the public school home page immediately.</p><form onSubmit={postNews}><Field label="Heading" value={newsForm.heading} onChange={(v) => setNewsForm({ ...newsForm, heading: v })} /><label><span>Announcement</span><textarea required rows={8} maxLength={10000} value={newsForm.body} onChange={(e) => setNewsForm({ ...newsForm, body: e.target.value })} /></label><button className="primary">Post news</button></form></div><section className="panel"><h2>Published news</h2>{news.length ? news.map((item) => <article className="owner-news-item" key={item.id}><time>{date(item.created_at)}</time><h3>{item.heading}</h3><p>{item.body}</p><button className="danger" onClick={() => removeNews(item.id)}>Remove</button></article>) : <p className="muted">No news has been posted.</p>}</section></section>}
     {tab === 'calendar' && <section className="panel narrow"><h2>School calendar dates</h2><p className="muted">Set or update dates shown on the school home page. Dates are optional until confirmed.</p><form onSubmit={saveCalendar}><DateField label="Vacation begins" value={calendar.vacation_date ?? ''} onChange={(value) => setCalendar({ ...calendar, vacation_date: value || null })} /><DateField label="Results released" value={calendar.results_release_date ?? ''} onChange={(value) => setCalendar({ ...calendar, results_release_date: value || null })} /><DateField label="School resumes" value={calendar.resumption_date ?? ''} onChange={(value) => setCalendar({ ...calendar, resumption_date: value || null })} /><button className="primary">Save calendar</button></form><p className="muted">Class advancement runs automatically on the first portal request from September onward, once per year: Nursery 1–2, Primary 1–6, JSS 1–3, then SS 1–3. Graduated students keep their records.</p></section>}
+    {tab === 'gallery' && <section className="panel-grid">
+      <section className="panel">
+        <h2>Add a school photo</h2>
+        <p className="muted">Uploaded photos appear on the public home page and Gallery. Only upload school photos you have permission to publish.</p>
+        <form onSubmit={addGalleryPhoto}>
+          <label><span>Photo name or caption</span><input required minLength={2} maxLength={120} value={galleryCaption} onChange={(event) => setGalleryCaption(event.target.value)} /></label>
+          <label><span>Photo (JPEG, PNG, or WebP; maximum 1 MB)</span><input required type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setGalleryFile(event.target.files?.[0] ?? null)} /></label>
+          <button className="primary" disabled={savingPhoto}>{savingPhoto ? 'Uploading…' : 'Add photo'}</button>
+        </form>
+      </section>
+      <section className="panel">
+        <h2>Edit gallery photos</h2>
+        {gallery.length ? <div className="owner-gallery-grid">{gallery.map((photo) => <article className="owner-gallery-card" key={photo.id}>
+          <img src={api.galleryImageUrl(photo.id)} alt={photo.caption} loading="lazy" />
+          {editingPhoto === photo.id ? <form onSubmit={(event) => { event.preventDefault(); void saveGalleryCaption(photo); }}>
+            <label><span>Photo name</span><input required minLength={2} maxLength={120} value={editingCaption} onChange={(event) => setEditingCaption(event.target.value)} /></label>
+            <div className="gallery-card-actions"><button className="secondary" type="submit">Save name</button><button className="secondary" type="button" onClick={() => setEditingPhoto(null)}>Cancel</button></div>
+          </form> : <><strong>{photo.caption}</strong><div className="gallery-card-actions"><button className="secondary" onClick={() => { setEditingPhoto(photo.id); setEditingCaption(photo.caption); }}>Edit name</button><button className="danger" onClick={() => void removeGalleryPhoto(photo.id)}>Remove</button></div></>}
+        </article>)}</div> : <p className="muted">No photos have been added to the gallery.</p>}
+      </section>
+    </section>}
     {tab === 'website' && <section className="panel website-editor">
       <h2>Edit public school website</h2>
       <p className="muted">Changes publish immediately to the selected public page. Only add school details that have been confirmed.</p>

@@ -145,6 +145,22 @@ textarea { width: 100%; resize: vertical; border: 1px solid #ded3ea; border-radi
 .home-actions { margin-top: 12px; }
 .home-actions .primary, .home-actions .secondary { min-width: 120px; margin: 0; }
 .public-footer .footer-actions button { padding: 8px 10px; }
+.home-gallery { width: min(1100px, calc(100% - 36px)); margin: 38px auto; text-align: center; }
+.home-gallery .section-title { margin-bottom: 20px; }
+.gallery-empty { color: #f3ebff; }
+.gallery-link { margin-top: 20px; }
+.gallery-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
+.gallery-card { min-width: 0; margin: 0; overflow: hidden; border: 1px solid #eadff7; border-radius: 14px; background: #fff; box-shadow: 0 10px 24px #1c103622; }
+.gallery-card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #f3edf9; }
+.gallery-card figcaption { padding: 12px 14px; color: #4c1d95; font-weight: 700; text-align: left; }
+.owner-gallery-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-top: 18px; }
+.owner-gallery-card { min-width: 0; display: grid; align-content: start; gap: 10px; padding: 12px; border: 1px solid #eadff7; border-radius: 12px; background: #fff; }
+.owner-gallery-card > img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: #f3edf9; }
+.owner-gallery-card > strong { color: #4c1d95; }
+.owner-gallery-card form { margin: 0; }
+.owner-gallery-card .secondary, .owner-gallery-card .danger { margin: 0; }
+.gallery-card-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.public-content .gallery-grid { margin-top: 8px; }
 .summary-card { padding: 16px; border: 1px solid #e5d7f3; border-radius: 12px; background: #faf7ff; }
 .summary-card span { display: block; color: #766c83; font-size: 12px; font-weight: 700; }
 .summary-card strong { display: block; color: #4c1d95; font-size: 28px; margin-top: 6px; }

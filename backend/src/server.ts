@@ -5,14 +5,14 @@ import { config } from './config.js';
 import { pool, query } from './db.js';
 import { authenticate, comparePassword, hashPassword, issueToken, requireRole } from './auth.js';
 import { errorHandler, notFound } from './middleware.js';
-import { academicSourceSchema, changePasswordSchema, loginSchema, newsSchema, registrationSchema, resultSchema, schoolCalendarSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema, teacherRegistrationSchema, teacherSchema } from './validation.js';
+import { academicSourceSchema, changePasswordSchema, decodeGalleryImage, galleryCaptionSchema, galleryPhotoSchema, loginSchema, newsSchema, registrationSchema, resultSchema, schoolCalendarSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema, teacherRegistrationSchema, teacherSchema } from './validation.js';
 import { createTablePdf } from './pdf.js';
 
 const app = express();
 const schoolLogo = await readFile(new URL('../assets/school-logo.jpg', import.meta.url));
 const schoolLogoWatermark = await readFile(new URL('../assets/school-logo-watermark.jpg', import.meta.url));
 app.use(cors({ origin: config.frontendUrl, credentials: false }));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 
 const nigeriaClasses = ['Nursery 1', 'Nursery 2', 'Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6', 'JSS 1', 'JSS 2', 'JSS 3', 'SS 1', 'SS 2', 'SS 3', 'Graduated'];
 let promotionCheckYear: number | null = null;
@@ -82,12 +82,71 @@ app.get('/api/health', async (_req, res, next) => {
 
 app.get('/api/public/home', async (_req, res, next) => {
   try {
-    const [pages, news, calendar] = await Promise.all([
-      query('SELECT page_key, title, intro, body FROM school_site_pages ORDER BY CASE page_key WHEN \'home\' THEN 0 WHEN \'about\' THEN 1 WHEN \'academics\' THEN 2 WHEN \'islamic-education\' THEN 3 WHEN \'admissions\' THEN 4 WHEN \'calendar\' THEN 5 WHEN \'fees\' THEN 6 WHEN \'school-life\' THEN 7 ELSE 8 END'),
+    const [pages, news, calendar, gallery] = await Promise.all([
+      query('SELECT page_key, title, intro, body FROM school_site_pages ORDER BY CASE page_key WHEN \'home\' THEN 0 WHEN \'about\' THEN 1 WHEN \'academics\' THEN 2 WHEN \'admissions\' THEN 3 WHEN \'calendar\' THEN 4 WHEN \'gallery\' THEN 5 WHEN \'islamic-education\' THEN 6 WHEN \'fees\' THEN 7 WHEN \'school-life\' THEN 8 ELSE 9 END'),
       query('SELECT id, heading, body, created_at FROM school_news ORDER BY created_at DESC LIMIT 50'),
-      query('SELECT vacation_date, results_release_date, resumption_date FROM school_calendar WHERE id = TRUE')
+      query('SELECT vacation_date, results_release_date, resumption_date FROM school_calendar WHERE id = TRUE'),
+      query('SELECT id, caption, mime_type, created_at FROM school_gallery ORDER BY created_at DESC LIMIT 50')
     ]);
-    res.json({ pages: pages.rows, news: news.rows, calendar: calendar.rows[0] });
+    res.json({ pages: pages.rows, news: news.rows, calendar: calendar.rows[0], gallery: gallery.rows });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/public/gallery/:id/image', async (req, res, next) => {
+  try {
+    const photo = await query<{ image_data: Buffer; mime_type: string }>(
+      'SELECT image_data, mime_type FROM school_gallery WHERE id = $1',
+      [req.params.id]
+    );
+    if (!photo.rowCount) { res.status(404).json({ error: 'Gallery photo not found.' }); return; }
+    res.set({ 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    res.type(photo.rows[0].mime_type).send(photo.rows[0].image_data);
+  } catch (error) { next(error); }
+});
+
+app.get('/api/owner/gallery', authenticate, requireRole('owner'), async (_req, res, next) => {
+  try {
+    const result = await query('SELECT id, caption, mime_type, created_at FROM school_gallery ORDER BY created_at DESC');
+    res.json({ gallery: result.rows });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/owner/gallery', authenticate, requireRole('owner'), async (req, res, next) => {
+  try {
+    const input = galleryPhotoSchema.parse(req.body);
+    const image = decodeGalleryImage(input.mimeType, input.imageData);
+    if (!image) {
+      res.status(400).json({ error: 'Upload a valid JPEG, PNG, or WebP photo smaller than 1 MB.' });
+      return;
+    }
+    const result = await query(
+      'INSERT INTO school_gallery (caption, mime_type, image_data) VALUES ($1, $2, $3) RETURNING id, caption, mime_type, created_at',
+      [input.caption, input.mimeType, image]
+    );
+    await logActivity(req.user!.id, 'gallery_photo_added', { photoId: result.rows[0].id });
+    res.status(201).json({ photo: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+app.put('/api/owner/gallery/:id', authenticate, requireRole('owner'), async (req, res, next) => {
+  try {
+    const input = galleryCaptionSchema.parse(req.body);
+    const result = await query(
+      'UPDATE school_gallery SET caption = $1 WHERE id = $2 RETURNING id, caption, mime_type, created_at',
+      [input.caption, req.params.id]
+    );
+    if (!result.rowCount) { res.status(404).json({ error: 'Gallery photo not found.' }); return; }
+    await logActivity(req.user!.id, 'gallery_photo_updated', { photoId: req.params.id });
+    res.json({ photo: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/owner/gallery/:id', authenticate, requireRole('owner'), async (req, res, next) => {
+  try {
+    const result = await query('DELETE FROM school_gallery WHERE id = $1 RETURNING id', [req.params.id]);
+    if (!result.rowCount) { res.status(404).json({ error: 'Gallery photo not found.' }); return; }
+    await logActivity(req.user!.id, 'gallery_photo_deleted', { photoId: req.params.id });
+    res.json({ message: 'Gallery photo removed.' });
   } catch (error) { next(error); }
 });
 
