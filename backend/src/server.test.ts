@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashPassword, comparePassword } from './auth.js';
-import { academicSourceSchema, decodeGalleryImage, galleryCaptionSchema, galleryPhotoSchema, resultSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema } from './validation.js';
+import { academicSourceSchema, decodeGalleryMedia, galleryCaptionSchema, galleryMediaSchema, galleryVideoLinkSchema, normalizeGalleryVideoUrl, resultSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema } from './validation.js';
 
 describe('password security', () => {
   it('hashes and verifies passwords without storing plaintext', async () => {
@@ -78,17 +78,22 @@ describe('password security', () => {
     });
 
     describe('school gallery validation', () => {
-      it('accepts named image uploads using supported image formats', () => {
-        expect(galleryPhotoSchema.safeParse({
+      it('accepts named image and video uploads using supported media formats', () => {
+        expect(galleryMediaSchema.safeParse({
           caption: 'Sports day',
           mimeType: 'image/jpeg',
           imageData: '/9j/4AAQSkZJRg=='
         }).success).toBe(true);
-        expect(galleryPhotoSchema.safeParse({
+        expect(galleryMediaSchema.safeParse({
           caption: 'Sports day',
           mimeType: 'text/html',
           imageData: 'PGh0bWw+'
         }).success).toBe(false);
+        expect(galleryMediaSchema.safeParse({
+          caption: 'School assembly',
+          mimeType: 'video/mp4',
+          imageData: 'AAAAGGZ0eXBpc29tAAAAAA=='
+        }).success).toBe(true);
       });
 
       it('validates gallery captions', () => {
@@ -96,10 +101,22 @@ describe('password security', () => {
         expect(galleryCaptionSchema.safeParse({ caption: 'x' }).success).toBe(false);
       });
 
-      it('checks image bytes against their declared type and size limit', () => {
-        expect(decodeGalleryImage('image/jpeg', '/9j/4AAQSkZJRg==')).not.toBeNull();
-        expect(decodeGalleryImage('image/png', '/9j/4AAQSkZJRg==')).toBeNull();
-        expect(decodeGalleryImage('image/jpeg', Buffer.alloc(1_000_001, 0xff).toString('base64'))).toBeNull();
+      it('checks uploaded media bytes against their declared type and size limit', () => {
+        expect(decodeGalleryMedia('image/jpeg', '/9j/4AAQSkZJRg==')).not.toBeNull();
+        expect(decodeGalleryMedia('image/png', '/9j/4AAQSkZJRg==')).toBeNull();
+        expect(decodeGalleryMedia('image/jpeg', Buffer.alloc(1_000_001, 0xff).toString('base64'))).toBeNull();
+        expect(decodeGalleryMedia('video/mp4', 'AAAAGGZ0eXBpc29tAAAAAA==')).not.toBeNull();
+        expect(decodeGalleryMedia('video/webm', 'AAAAGGZ0eXBpc29tAAAAAA==')).toBeNull();
+        expect(decodeGalleryMedia('video/mp4', Buffer.alloc(8_000_001, 0).toString('base64'))).toBeNull();
+      });
+
+      it('allows only valid secure YouTube and Vimeo video links', () => {
+        expect(normalizeGalleryVideoUrl('https://youtu.be/dQw4w9WgXcQ')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+        expect(normalizeGalleryVideoUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+        expect(normalizeGalleryVideoUrl('https://vimeo.com/123456789')).toBe('https://player.vimeo.com/video/123456789');
+        expect(galleryVideoLinkSchema.safeParse({ caption: 'School event', videoUrl: 'https://youtu.be/dQw4w9WgXcQ' }).success).toBe(true);
+        expect(normalizeGalleryVideoUrl('http://youtu.be/dQw4w9WgXcQ')).toBeNull();
+        expect(normalizeGalleryVideoUrl('https://example.com/video')).toBeNull();
       });
     });
 

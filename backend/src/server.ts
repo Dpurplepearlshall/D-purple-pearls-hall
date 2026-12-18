@@ -5,14 +5,14 @@ import { config } from './config.js';
 import { pool, query } from './db.js';
 import { authenticate, comparePassword, hashPassword, issueToken, requireRole } from './auth.js';
 import { errorHandler, notFound } from './middleware.js';
-import { academicSourceSchema, changePasswordSchema, decodeGalleryImage, galleryCaptionSchema, galleryPhotoSchema, loginSchema, newsSchema, registrationSchema, resultSchema, schoolCalendarSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema, teacherRegistrationSchema, teacherSchema } from './validation.js';
+import { academicSourceSchema, changePasswordSchema, decodeGalleryMedia, galleryCaptionSchema, galleryMediaSchema, galleryVideoLinkSchema, loginSchema, newsSchema, normalizeGalleryVideoUrl, registrationSchema, resultSchema, schoolCalendarSchema, schoolInquirySchema, schoolSitePageKeySchema, schoolSitePageSchema, selfServicePasswordResetSchema, studentSchema, teacherRegistrationSchema, teacherSchema } from './validation.js';
 import { createTablePdf } from './pdf.js';
 
 const app = express();
 const schoolLogo = await readFile(new URL('../assets/school-logo.jpg', import.meta.url));
 const schoolLogoWatermark = await readFile(new URL('../assets/school-logo-watermark.jpg', import.meta.url));
 app.use(cors({ origin: config.frontendUrl, credentials: false }));
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '12mb' }));
 
 const nigeriaClasses = ['Nursery 1', 'Nursery 2', 'Primary 1', 'Primary 2', 'Primary 3', 'Primary 4', 'Primary 5', 'Primary 6', 'JSS 1', 'JSS 2', 'JSS 3', 'SS 1', 'SS 2', 'SS 3', 'Graduated'];
 let promotionCheckYear: number | null = null;
@@ -86,45 +86,69 @@ app.get('/api/public/home', async (_req, res, next) => {
       query('SELECT page_key, title, intro, body FROM school_site_pages ORDER BY CASE page_key WHEN \'home\' THEN 0 WHEN \'about\' THEN 1 WHEN \'academics\' THEN 2 WHEN \'admissions\' THEN 3 WHEN \'calendar\' THEN 4 WHEN \'gallery\' THEN 5 WHEN \'islamic-education\' THEN 6 WHEN \'fees\' THEN 7 WHEN \'school-life\' THEN 8 ELSE 9 END'),
       query('SELECT id, heading, body, created_at FROM school_news ORDER BY created_at DESC LIMIT 50'),
       query('SELECT vacation_date, results_release_date, resumption_date FROM school_calendar WHERE id = TRUE'),
-      query('SELECT id, caption, mime_type, created_at FROM school_gallery ORDER BY created_at DESC LIMIT 50')
+      query('SELECT id, caption, mime_type, media_type, source_url, created_at FROM school_gallery ORDER BY created_at DESC LIMIT 50')
     ]);
     res.json({ pages: pages.rows, news: news.rows, calendar: calendar.rows[0], gallery: gallery.rows });
   } catch (error) { next(error); }
 });
 
-app.get('/api/public/gallery/:id/image', async (req, res, next) => {
+app.get(['/api/public/gallery/:id/image', '/api/public/gallery/:id/media'], async (req, res, next) => {
   try {
-    const photo = await query<{ image_data: Buffer; mime_type: string }>(
+    const media = await query<{ image_data: Buffer | null; mime_type: string | null }>(
       'SELECT image_data, mime_type FROM school_gallery WHERE id = $1',
       [req.params.id]
     );
-    if (!photo.rowCount) { res.status(404).json({ error: 'Gallery photo not found.' }); return; }
+    if (!media.rowCount || !media.rows[0].image_data || !media.rows[0].mime_type) {
+      res.status(404).json({ error: 'Uploaded gallery media not found.' });
+      return;
+    }
     res.set({ 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
-    res.type(photo.rows[0].mime_type).send(photo.rows[0].image_data);
+    res.type(media.rows[0].mime_type).send(media.rows[0].image_data);
   } catch (error) { next(error); }
 });
 
 app.get('/api/owner/gallery', authenticate, requireRole('owner'), async (_req, res, next) => {
   try {
-    const result = await query('SELECT id, caption, mime_type, created_at FROM school_gallery ORDER BY created_at DESC');
+    const result = await query('SELECT id, caption, mime_type, media_type, source_url, created_at FROM school_gallery ORDER BY created_at DESC');
     res.json({ gallery: result.rows });
   } catch (error) { next(error); }
 });
 
 app.post('/api/owner/gallery', authenticate, requireRole('owner'), async (req, res, next) => {
   try {
-    const input = galleryPhotoSchema.parse(req.body);
-    const image = decodeGalleryImage(input.mimeType, input.imageData);
-    if (!image) {
-      res.status(400).json({ error: 'Upload a valid JPEG, PNG, or WebP photo smaller than 1 MB.' });
+    const input = galleryMediaSchema.parse(req.body);
+    const mediaData = decodeGalleryMedia(input.mimeType, input.imageData);
+    if (!mediaData) {
+      res.status(400).json({ error: 'Upload a valid JPEG, PNG, or WebP photo up to 1 MB, or an MP4/WebM video up to 8 MB.' });
       return;
     }
     const result = await query(
-      'INSERT INTO school_gallery (caption, mime_type, image_data) VALUES ($1, $2, $3) RETURNING id, caption, mime_type, created_at',
-      [input.caption, input.mimeType, image]
+      `INSERT INTO school_gallery (caption, mime_type, media_type, image_data)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, caption, mime_type, media_type, source_url, created_at`,
+      [input.caption, input.mimeType, input.mimeType.startsWith('video/') ? 'video' : 'image', mediaData]
     );
-    await logActivity(req.user!.id, 'gallery_photo_added', { photoId: result.rows[0].id });
-    res.status(201).json({ photo: result.rows[0] });
+    await logActivity(req.user!.id, 'gallery_media_added', { mediaId: result.rows[0].id, mediaType: result.rows[0].media_type });
+    res.status(201).json({ media: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/owner/gallery/video', authenticate, requireRole('owner'), async (req, res, next) => {
+  try {
+    const input = galleryVideoLinkSchema.parse(req.body);
+    const embedUrl = normalizeGalleryVideoUrl(input.videoUrl);
+    if (!embedUrl) {
+      res.status(400).json({ error: 'Use a secure YouTube or Vimeo video link.' });
+      return;
+    }
+    const result = await query(
+      `INSERT INTO school_gallery (caption, mime_type, media_type, source_url)
+       VALUES ($1, 'video/embed', 'video', $2)
+       RETURNING id, caption, mime_type, media_type, source_url, created_at`,
+      [input.caption, embedUrl]
+    );
+    await logActivity(req.user!.id, 'gallery_media_added', { mediaId: result.rows[0].id, mediaType: 'video' });
+    res.status(201).json({ media: result.rows[0] });
   } catch (error) { next(error); }
 });
 
@@ -132,21 +156,21 @@ app.put('/api/owner/gallery/:id', authenticate, requireRole('owner'), async (req
   try {
     const input = galleryCaptionSchema.parse(req.body);
     const result = await query(
-      'UPDATE school_gallery SET caption = $1 WHERE id = $2 RETURNING id, caption, mime_type, created_at',
+      'UPDATE school_gallery SET caption = $1 WHERE id = $2 RETURNING id, caption, mime_type, media_type, source_url, created_at',
       [input.caption, req.params.id]
     );
-    if (!result.rowCount) { res.status(404).json({ error: 'Gallery photo not found.' }); return; }
-    await logActivity(req.user!.id, 'gallery_photo_updated', { photoId: req.params.id });
-    res.json({ photo: result.rows[0] });
+    if (!result.rowCount) { res.status(404).json({ error: 'Gallery item not found.' }); return; }
+    await logActivity(req.user!.id, 'gallery_media_updated', { mediaId: req.params.id });
+    res.json({ media: result.rows[0] });
   } catch (error) { next(error); }
 });
 
 app.delete('/api/owner/gallery/:id', authenticate, requireRole('owner'), async (req, res, next) => {
   try {
     const result = await query('DELETE FROM school_gallery WHERE id = $1 RETURNING id', [req.params.id]);
-    if (!result.rowCount) { res.status(404).json({ error: 'Gallery photo not found.' }); return; }
-    await logActivity(req.user!.id, 'gallery_photo_deleted', { photoId: req.params.id });
-    res.json({ message: 'Gallery photo removed.' });
+    if (!result.rowCount) { res.status(404).json({ error: 'Gallery item not found.' }); return; }
+    await logActivity(req.user!.id, 'gallery_media_deleted', { mediaId: req.params.id });
+    res.json({ message: 'Gallery item removed.' });
   } catch (error) { next(error); }
 });
 
