@@ -9,16 +9,35 @@ CREATE TABLE IF NOT EXISTS school_site_pages (
 );
 
 INSERT INTO school_site_pages (page_key, title, intro) VALUES
-  ('home', 'Welcome to D Purple Pearls Hall', 'A school introduction, welcoming message, key announcements, and admission highlights will be published here.'),
-  ('about', 'About Us', 'School history, vision, mission, values, leadership, facilities, and Islamic educational philosophy.'),
-  ('academics', 'Academics', 'Classes, curriculum, subjects, academic calendar, examinations, teaching approach, timetables, assignments, and results.'),
-  ('islamic-education', 'Islamic Education', 'Qur''an memorisation, Tajweed, Arabic, Islamic Studies, Aqeedah, Fiqh, Seerah, and character development.'),
-  ('admissions', 'Admissions', 'Admission requirements, available classes, entrance examination dates, application details, and admission enquiries.'),
-  ('calendar', 'School Calendar', 'Academic calendar, examination dates, school events, holidays, and meetings.'),
-  ('fees', 'Fees & Payments', 'Public school-fee information. Private invoices, balances, payment histories, and receipts are not available on the public portal.'),
-  ('school-life', 'School Life', 'Extracurricular activities, sports, clubs, events, hostel life, student achievements, and school gallery updates.'),
-  ('contact', 'Contact Us', 'School address, phone numbers, email, office hours, and directions will be published here.')
+  ('home', 'Welcome to D Purple Pearls Hall', 'Welcome to D Purple Pearls Hall.'),
+  ('about', 'About Us', ''),
+  ('academics', 'Academics', ''),
+  ('islamic-education', 'Islamic Education', ''),
+  ('admissions', 'Admissions', ''),
+  ('calendar', 'News & Calendar', ''),
+  ('fees', 'Fees & Payments', ''),
+  ('school-life', 'School Life', ''),
+  ('contact', 'Contact Us', '')
 ON CONFLICT (page_key) DO NOTHING;
+
+UPDATE school_site_pages
+SET intro = CASE page_key WHEN 'home' THEN 'Welcome to D Purple Pearls Hall.' ELSE '' END
+WHERE body = ''
+  AND (page_key, intro) IN (
+    ('home', 'A school introduction, welcoming message, key announcements, and admission highlights will be published here.'),
+    ('about', 'School history, vision, mission, values, leadership, facilities, and Islamic educational philosophy.'),
+    ('academics', 'Classes, curriculum, subjects, academic calendar, examinations, teaching approach, timetables, assignments, and results.'),
+    ('islamic-education', 'Qur''an memorisation, Tajweed, Arabic, Islamic Studies, Aqeedah, Fiqh, Seerah, and character development.'),
+    ('admissions', 'Admission requirements, available classes, entrance examination dates, application details, and admission enquiries.'),
+    ('calendar', 'Academic calendar, examination dates, school events, holidays, and meetings.'),
+    ('fees', 'Public school-fee information. Private invoices, balances, payment histories, and receipts are not available on the public portal.'),
+    ('school-life', 'Extracurricular activities, sports, clubs, events, hostel life, student achievements, and school gallery updates.'),
+    ('contact', 'School address, phone numbers, email, office hours, and directions will be published here.')
+  );
+
+UPDATE school_site_pages
+SET title = 'News & Calendar'
+WHERE page_key = 'calendar' AND title = 'School Calendar' AND body = '';
 
 CREATE TABLE IF NOT EXISTS school_site_settings (
   id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),

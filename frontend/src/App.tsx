@@ -12,12 +12,15 @@ const publicSections: { key: SchoolSitePage; label: string }[] = [
   { key: 'home', label: 'Home' },
   { key: 'about', label: 'About Us' },
   { key: 'academics', label: 'Academics' },
-  { key: 'islamic-education', label: 'Islamic Education' },
   { key: 'admissions', label: 'Admissions' },
-  { key: 'calendar', label: 'Calendar' },
-  { key: 'fees', label: 'Fees & Payments' },
-  { key: 'school-life', label: 'School Life' },
+  { key: 'calendar', label: 'News & Calendar' },
   { key: 'contact', label: 'Contact Us' }
+];
+const editableWebsiteSections: { key: SchoolSitePage; label: string }[] = [
+  ...publicSections,
+  { key: 'islamic-education', label: 'Islamic Education' },
+  { key: 'fees', label: 'Fees & Payments' },
+  { key: 'school-life', label: 'School Life' }
 ];
 type OwnerTab = 'students' | 'teachers' | 'activity' | 'news' | 'calendar' | 'website' | 'inquiries' | 'password' | 'data';
 const ownerTabs: { key: OwnerTab; label: string }[] = [
@@ -140,6 +143,11 @@ function NewsHome({ onLogin }: { onLogin: (ownerMode: boolean) => void }) {
   const [sending, setSending] = useState(false);
   useEffect(() => { api.publicHome().then(setHome).catch((e) => setError(e instanceof Error ? e.message : 'Unable to load school website content.')); }, []);
   const dateValue = (value: string | null | undefined) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString() : 'Not announced';
+  const announcedDates = home?.calendar ? [
+    ['Vacation begins', home.calendar.vacation_date],
+    ['Results released', home.calendar.results_release_date],
+    ['School resumes', home.calendar.resumption_date]
+  ].filter((item): item is [string, string] => Boolean(item[1])) : [];
   const page = home?.pages.find((item) => item.page_key === activeSection);
   const switchSection = (section: SchoolSitePage) => {
     setActiveSection(section);
@@ -161,29 +169,43 @@ function NewsHome({ onLogin }: { onLogin: (ownerMode: boolean) => void }) {
     }
   };
   return <main className="news-page">
-    <header className="news-header"><button className="news-brand" onClick={() => switchSection('home')}><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>D-PURPLE PEARLS HALL</strong></button><nav><InstallAppButton /><button className="portal-entry" onClick={() => onLogin(false)}>Student & Staff Portal <span>Sign in / Register</span></button></nav></header>
+    <header className="news-header"><button className="news-brand" onClick={() => switchSection('home')}><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>D-PURPLE PEARLS HALL</strong></button><nav><InstallAppButton /><button className="owner-entry" onClick={() => onLogin(true)}>Owner login</button><button className="portal-entry" onClick={() => onLogin(false)}>Portal Login <span>Students & staff</span></button></nav></header>
     <nav className="public-nav" aria-label="School website">
       {publicSections.map((item) => <button key={item.key} className={activeSection === item.key ? 'active' : ''} onClick={() => switchSection(item.key)}>{item.label}</button>)}
-      <button className="owner-entry" onClick={() => onLogin(true)}>Owner</button>
     </nav>
     {error && <p className="notice error public-error">{error}</p>}
     {page ? <section className={`public-hero public-hero-${activeSection}`}>
       <img src="/school-logo.jpg" alt="" />
       <p className="eyebrow">D-PURPLE PEARLS HALL</p>
       <h1>{page.title}</h1>
-      <p>{page.intro}</p>
-      {activeSection === 'home' && <button className="primary public-cta" onClick={() => onLogin(false)}>Student & Staff Portal</button>}
-    </section> : <section className="public-hero"><p className="eyebrow">D-PURPLE PEARLS HALL</p><h1>School information</h1><p>School information will be published here soon.</p></section>}
-    {activeSection === 'calendar' && home?.calendar && <section className="calendar-strip public-calendar">
-      <div><span>Vacation begins</span><strong>{dateValue(home.calendar.vacation_date)}</strong></div>
-      <div><span>Results released</span><strong>{dateValue(home.calendar.results_release_date)}</strong></div>
-      <div><span>School resumes</span><strong>{dateValue(home.calendar.resumption_date)}</strong></div>
+      {page.intro.trim() && <p>{page.intro}</p>}
+      {activeSection === 'home' && <div className="home-actions">
+        <button className="primary public-cta" onClick={() => switchSection('admissions')}>Apply</button>
+        <button className="secondary public-cta" onClick={() => onLogin(false)}>Portal Login</button>
+        <button className="secondary public-cta" onClick={() => switchSection('contact')}>Contact</button>
+      </div>}
+    </section> : null}
+    {activeSection === 'calendar' && announcedDates.length > 0 && <section className="calendar-strip public-calendar">
+      {announcedDates.map(([label, value]) => <div key={label}><span>{label}</span><strong>{dateValue(value)}</strong></div>)}
     </section>}
     {page && <section className="public-content">
-      {page.body.trim() ? page.body.split(/\n\s*\n/).map((paragraph, index) => <p key={`${page.page_key}-${index}`}>{paragraph}</p>) : <p className="muted">More school information will be published here soon.</p>}
-      {activeSection === 'admissions' && <button className="primary public-cta" onClick={() => onLogin(false)}>Student / Staff Portal & admission status</button>}
+      {page.body.trim() && page.body.split(/\n\s*\n/).map((paragraph, index) => <p key={`${page.page_key}-${index}`}>{paragraph}</p>)}
+      {activeSection === 'about' && !page.body.trim() && <>
+        <p>For confirmed information about the school's history, mission, and leadership, please contact the school.</p>
+        <button className="secondary" onClick={() => switchSection('contact')}>Contact the school</button>
+      </>}
+      {activeSection === 'academics' && !page.body.trim() && <>
+        <p>Classes include Nursery 1–2, Primary 1–6, JSS 1–3, and SS 1–3.</p>
+        <h2>Islamic education</h2>
+        <p>Qur'an memorisation, Tajweed, Arabic, Islamic Studies, Aqeedah, Fiqh, Seerah, and character development.</p>
+      </>}
+      {activeSection === 'calendar' && !page.body.trim() && (home?.news.length ?? 0) === 0 && announcedDates.length === 0 &&
+        <p>There are no school announcements or confirmed calendar dates to display.</p>}
+      {activeSection === 'admissions' && <>
+        <p>For current admission requirements, application dates, and fees, send an enquiry to the school.</p>
+        <button className="primary public-cta" onClick={() => switchSection('contact')}>Contact admissions</button>
+      </>}
       {activeSection === 'academics' && <div className="public-action-card"><h2>Student academic records</h2><p>Personal results and student records are protected in the secure school portal.</p><button className="secondary" onClick={() => onLogin(false)}>Open secure student portal</button></div>}
-      {activeSection === 'fees' && <p className="fees-notice">This page is for general fee information only. Personal invoices, balances, receipts, and payment history are not shown on the public website.</p>}
       {activeSection === 'contact' && <form className="contact-form" onSubmit={submitContact}>
         <h2>Send a message to the school</h2>
         {contactNotice && <div className={`notice ${contactNotice.type}`}>{contactNotice.text}</div>}
@@ -194,21 +216,15 @@ function NewsHome({ onLogin }: { onLogin: (ownerMode: boolean) => void }) {
         <button className="primary" disabled={sending}>{sending ? 'Sending…' : 'Send message'}</button>
       </form>}
     </section>}
-    {activeSection === 'home' && <section className="public-announcements">
+    {(activeSection === 'home' || activeSection === 'calendar') && (home?.news.length ?? 0) > 0 && <section className="public-announcements">
       <div className="section-title"><p className="eyebrow">WHAT'S HAPPENING</p><h2>School announcements</h2></div>
-      <div className="news-grid">{home?.news.length ? home.news.map((item) => <article className="news-card" key={item.id}><time>{date(item.created_at)}</time><h2>{item.heading}</h2><p>{item.body}</p></article>) : <article className="news-card"><h2>Welcome</h2><p>New school announcements will appear here when posted.</p></article>}</div>
-      {home?.calendar && <section className="calendar-strip public-calendar">
-        <div><span>Vacation begins</span><strong>{dateValue(home.calendar.vacation_date)}</strong></div>
-        <div><span>Results released</span><strong>{dateValue(home.calendar.results_release_date)}</strong></div>
-        <div><span>School resumes</span><strong>{dateValue(home.calendar.resumption_date)}</strong></div>
-      </section>}
+      <div className="news-grid">{home?.news.map((item) => <article className="news-card" key={item.id}><time>{date(item.created_at)}</time><h2>{item.heading}</h2><p>{item.body}</p></article>)}</div>
     </section>}
     <footer className="public-footer">
       <img src="/school-logo.jpg" alt="D Purple Pearls Hall logo" />
-      <p>Leading our young pearls to excellence.</p>
-      <button onClick={() => onLogin(false)}>Student & Staff Portal</button>
+      <p>D-Purple Pearls Hall</p>
+      <div className="footer-actions"><button onClick={() => switchSection('contact')}>Contact</button><button onClick={() => onLogin(false)}>Student & staff portal</button><button onClick={() => onLogin(true)}>Owner login</button></div>
     </footer>
-    <div className="book-float" aria-hidden="true" />
   </main>;
 }
 
@@ -339,7 +355,7 @@ function OwnerPanel({ onLogout }: { onLogout: () => void }) {
     {tab === 'website' && <section className="panel website-editor">
       <h2>Edit public school website</h2>
       <p className="muted">Changes publish immediately to the selected public page. Only add school details that have been confirmed.</p>
-      <label><span>Page to edit</span><select value={sitePageKey} onChange={(event) => setSitePageKey(event.target.value as SchoolSitePage)}>{publicSections.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
+      <label><span>Page to edit</span><select value={sitePageKey} onChange={(event) => setSitePageKey(event.target.value as SchoolSitePage)}>{editableWebsiteSections.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
       <form onSubmit={saveSitePage}>
         <Field label="Page title" value={sitePageForm.title} onChange={(value) => setSitePageForm({ ...sitePageForm, title: value })} />
         <label><span>Introduction</span><textarea required maxLength={500} rows={3} value={sitePageForm.intro} onChange={(event) => setSitePageForm({ ...sitePageForm, intro: event.target.value })} /></label>
@@ -431,7 +447,7 @@ function TeacherPanel({ onLogout }: { onLogout: () => void }) {
       setRows(Array.from({ length: 20 }, () => ({ subject: '', score: '' })));
     } catch (e) { setNotice({ type: 'error', text: e instanceof Error ? e.message : 'Unable to upload results.' }); }
   };
-  return <PortalLayout title="Teacher workspace" onLogout={onLogout}><section className="panel"><h2>Upload student results</h2><p className="muted">Only active whitelisted students can receive results.</p>{notice && <div className={`notice ${notice.type}`}>{notice.text}</div>}<form onSubmit={submit}><Field label="Student admission number" value={admissionNumber} onChange={setAdmissionNumber} /><label><span>Current class</span><select required value={className} onChange={(e) => setClassName(e.target.value)}><option value="" disabled>Select a class</option>{schoolClasses.filter((item) => item !== 'Graduated').map((item) => <option key={item} value={item}>{item}</option>)}</select></label><label><span>School term</span><select value={term} onChange={(e) => setTerm(e.target.value)}><option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label><div className="result-table-wrap"><table className="result-table"><thead><tr><th>Subject</th><th>Grade in number</th><th>Letter grade</th></tr></thead><tbody>{rows.map((row, index) => <tr key={index}><td><input aria-label={`Subject ${index + 1}`} value={row.subject} onChange={(e) => setRows(rows.map((item, i) => i === index ? { ...item, subject: e.target.value } : item))} /></td><td><input aria-label={`Score ${index + 1}`} type="number" min="0" max="100" value={row.score} onChange={(e) => setRows(rows.map((item, i) => i === index ? { ...item, score: e.target.value } : item))} /></td><td>{row.score === '' ? '-' : letterGrade(Number(row.score))}</td></tr>)}</tbody></table></div><button className="primary">Upload results</button></form></section><div className="book-float" aria-hidden="true" /></PortalLayout>;
+  return <PortalLayout title="Teacher workspace" onLogout={onLogout}><section className="panel"><h2>Upload student results</h2><p className="muted">Only active whitelisted students can receive results.</p>{notice && <div className={`notice ${notice.type}`}>{notice.text}</div>}<form onSubmit={submit}><Field label="Student admission number" value={admissionNumber} onChange={setAdmissionNumber} /><label><span>Current class</span><select required value={className} onChange={(e) => setClassName(e.target.value)}><option value="" disabled>Select a class</option>{schoolClasses.filter((item) => item !== 'Graduated').map((item) => <option key={item} value={item}>{item}</option>)}</select></label><label><span>School term</span><select value={term} onChange={(e) => setTerm(e.target.value)}><option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label><div className="result-table-wrap"><table className="result-table"><thead><tr><th>Subject</th><th>Grade in number</th><th>Letter grade</th></tr></thead><tbody>{rows.map((row, index) => <tr key={index}><td><input aria-label={`Subject ${index + 1}`} value={row.subject} onChange={(e) => setRows(rows.map((item, i) => i === index ? { ...item, subject: e.target.value } : item))} /></td><td><input aria-label={`Score ${index + 1}`} type="number" min="0" max="100" value={row.score} onChange={(e) => setRows(rows.map((item, i) => i === index ? { ...item, score: e.target.value } : item))} /></td><td>{row.score === '' ? '-' : letterGrade(Number(row.score))}</td></tr>)}</tbody></table></div><button className="primary">Upload results</button></form></section></PortalLayout>;
 }
 
 function StudentPanel({ user, onLogout }: { user: User; onLogout: () => void }) {
@@ -465,7 +481,7 @@ function letterGrade(score: number) {
 }
 
 function PortalLayout({ title, onLogout, children }: { title: string; onLogout: () => void; children: React.ReactNode }) {
-  return <div className="portal"><header><div><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>{title}</strong></div><div className="portal-actions"><InstallAppButton /><button className="secondary" onClick={onLogout}>Sign out</button></div></header><main className="content">{children}</main><div className="book-float" aria-hidden="true" /></div>;
+  return <div className="portal"><header><div><img className="small-brand" src="/school-logo.jpg" alt="D Purple Pearls Hall logo" /><strong>{title}</strong></div><div className="portal-actions"><InstallAppButton /><button className="secondary" onClick={onLogout}>Sign out</button></div></header><main className="content">{children}</main></div>;
 }
 
 export default function App() {
