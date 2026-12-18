@@ -46,6 +46,14 @@ export const api = {
   deleteTeacher: (id: string) => request<{ message: string }>(`/owner/teachers/${id}`, { method: 'DELETE' }),
   activity: () => request<{ activity: Activity[] }>('/owner/activity'),
   publicHome: () => request<PublicHome>('/public/home'),
+  gallery: () => request<{ gallery: GalleryPhoto[] }>('/owner/gallery'),
+  addGalleryPhoto: (caption: string, mimeType: string, imageData: string) =>
+    request<{ photo: GalleryPhoto }>('/owner/gallery', { method: 'POST', body: JSON.stringify({ caption, mimeType, imageData }) }),
+  updateGalleryPhoto: (id: string, caption: string) =>
+    request<{ photo: GalleryPhoto }>(`/owner/gallery/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ caption }) }),
+  deleteGalleryPhoto: (id: string) =>
+    request<{ message: string }>(`/owner/gallery/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  galleryImageUrl: (id: string) => `${API_URL}/public/gallery/${encodeURIComponent(id)}/image`,
   sendInquiry: (data: { name: string; email: string; subject: string; message: string }) =>
     request<{ message: string }>('/public/inquiries', { method: 'POST', body: JSON.stringify(data) }),
   sitePages: () => request<{ pages: SitePage[] }>('/owner/site-pages'),
@@ -83,7 +91,8 @@ export type StudentResultDetails = {
 };
 export type NewsPost = { id: string; heading: string; body: string; created_at: string };
 export type SchoolCalendar = { vacation_date: string | null; results_release_date: string | null; resumption_date: string | null };
-export type SchoolSitePage = 'home' | 'about' | 'academics' | 'islamic-education' | 'admissions' | 'calendar' | 'fees' | 'school-life' | 'contact';
+export type SchoolSitePage = 'home' | 'about' | 'academics' | 'islamic-education' | 'admissions' | 'calendar' | 'fees' | 'school-life' | 'contact' | 'gallery';
 export type SitePage = { page_key: SchoolSitePage; title: string; intro: string; body: string; updated_at?: string };
 export type SchoolInquiry = { id: string; name: string; email: string; subject: string; message: string; created_at: string };
-export type PublicHome = { pages: SitePage[]; news: NewsPost[]; calendar: SchoolCalendar };
+export type GalleryPhoto = { id: string; caption: string; mime_type: string; created_at: string };
+export type PublicHome = { pages: SitePage[]; news: NewsPost[]; calendar: SchoolCalendar; gallery: GalleryPhoto[] };
